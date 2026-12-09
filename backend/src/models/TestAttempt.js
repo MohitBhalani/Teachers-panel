@@ -41,7 +41,7 @@ const testAttemptSchema = new mongoose.Schema(
     board: { type: ObjectId, ref: 'Board', required: true },
     standard: { type: ObjectId, ref: 'Standard', required: true },
     medium: { type: ObjectId, ref: 'Medium' },
-    subject: { type: ObjectId, ref: 'Subject', required: true },
+    subject: { type: ObjectId, ref: 'SubjectMapping', required: true }, // subject combination (SubjectMapping)
     chapters: [{ type: ObjectId, ref: 'Chapter' }],
     meta: {
       boardName: String,

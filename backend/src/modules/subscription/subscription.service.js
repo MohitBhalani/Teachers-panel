@@ -7,6 +7,7 @@ const { ApiError } = require('../../utils/response');
 const config = require('../../config');
 const pricing = require('./pricing.service');
 const gateway = require('./payment.gateway');
+const { SM_POPULATE, usableSubjectMappings, namesOf } = require('../selection/selection.service');
 
 const cfg = config.payment;
 const DAY = 24 * 60 * 60 * 1000;
@@ -107,21 +108,23 @@ function orderView(order, plan, user) {
   };
 }
 
-// Plan + the subject chain, only if everything on the way is active
-const PLAN_POPULATE = {
-  path: 'subject',
-  populate: [{ path: 'standard', populate: { path: 'board' } }, { path: 'medium' }],
-};
-const planUsable = (plan) => {
-  const s = plan?.subject;
-  return !!(plan && plan.isActive && s && s.isActive && s.standard?.isActive && s.standard.board?.isActive && s.medium?.isActive !== false);
-};
+// Plan + its subject combination (board / medium / standard / master subject)
+const PLAN_POPULATE = { path: 'subject', populate: SM_POPULATE };
+
+/** Plans that can be sold: plan active and the subject combination usable (every master and link on the way active) */
+async function usablePlans(plans) {
+  const list = plans.filter((p) => p && p.isActive && p.subject && p.subject.board);
+  if (!list.length) return [];
+  const ok = new Set((await usableSubjectMappings({ _id: { $in: list.map((p) => p.subject._id) } })).map((s) => String(s._id)));
+  return list.filter((p) => ok.has(String(p.subject._id)));
+}
+const planUsable = async (plan) => (await usablePlans([plan])).length === 1;
 
 async function createOrder(user, profileId, planId) {
   const profile = await Profile.findOne({ _id: profileId, user: user._id, isActive: true });
   if (!profile) throw new ApiError(404, 'Profile not found');
   const plan = await Plan.findById(planId).populate(PLAN_POPULATE);
-  if (!planUsable(plan)) throw new ApiError(404, 'Plan not found');
+  if (!(await planUsable(plan))) throw new ApiError(404, 'Plan not found');
   const subject = plan.subject;
 
   const now = new Date();
@@ -141,8 +144,7 @@ async function createOrder(user, profileId, planId) {
   const order = await Order.create({
     user: user._id, profile: profile._id, plan: plan._id, subject: subject._id,
     planName: subject.name,
-    profileName: profile.name, subjectName: subject.name, standardName: subject.standard.name,
-    mediumName: subject.medium?.name, boardName: subject.standard.board.name,
+    profileName: profile.name, ...namesOf(subject),
     yearlyPricePaise: q.yearlyPricePaise, monthsCharged: q.monthsCharged, amountPaise: q.amountPaise,
     cycleStart: q.cycleStart, cycleEnd: q.cycleEnd, gateway: gateway.gatewayName(),
   });
@@ -294,5 +296,5 @@ async function handleWebhookEvent(event) {
 }
 
 module.exports = {
-  quoteView, subscriptionView, getStatus, findActive, hasAccess, expireDue, createOrder, verifyPayment, handleWebhookEvent, planUsable, PLAN_POPULATE,
+  quoteView, subscriptionView, getStatus, findActive, hasAccess, expireDue, createOrder, verifyPayment, handleWebhookEvent, planUsable, usablePlans, PLAN_POPULATE,
 };

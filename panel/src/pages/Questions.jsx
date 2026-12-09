@@ -138,7 +138,7 @@ export default function Questions() {
     setFormError('');
     setBusy(true);
     const body = {
-      type: form.type, text: form.text.trim(), chapter: chain.chapter, isActive: form.isActive,
+      type: form.type, text: form.text.trim(), chapter: chain.chapter, subject: chain.subject || undefined, isActive: form.isActive,
       image: form.image, // object | null (on edit, null removes the image)
     };
     if (form.type === 'MATCH') {
@@ -219,7 +219,7 @@ export default function Questions() {
                   <tr key={q._id}>
                     <td>
                       <div className="q-text" title={q.text}>{q.imageUrl && <ImageIcon size={14} className="q-img-ico" title="Has an image" />}{q.text}</div>
-                      <div className="path">{[q.standard?.name, q.medium?.name, q.subject?.name, q.chapter?.name].filter(Boolean).join(' › ')}</div>
+                      <div className="path">{[q.board?.name, q.medium?.name, q.standard?.name, q.subject?.name, q.chapter?.name].filter(Boolean).join(' › ')}{q.combinations > 1 && <span className="badge gray" style={{ marginLeft: 6 }} title="This chapter is shared by several combinations">+{q.combinations - 1} more</span>}</div>
                     </td>
                     <td><span className={`badge ${TYPES[q.type].badge}`}>{TYPES[q.type].label}</span></td>
                     <td style={{ maxWidth: 150 }}>
@@ -385,7 +385,7 @@ export default function Questions() {
           <h3 style={{ fontSize: 18, lineHeight: 1.4, marginBottom: 6 }}>{view.text}</h3>
           {view.imageUrl && <a href={view.imageUrl} target="_blank" rel="noreferrer"><img className="q-image" src={view.imageUrl} alt="Question" /></a>}
           <p className="muted" style={{ marginBottom: 18 }}>
-            {[view.board?.name, view.standard?.name, view.medium?.name, view.subject?.name, view.chapter?.name].filter(Boolean).join(' › ')}
+            {[view.board?.name, view.medium?.name, view.standard?.name, view.subject?.name, view.chapter?.name].filter(Boolean).join(' › ')}{view.combinations > 1 && ` (shared chapter: used in ${view.combinations} combinations)`}
           </p>
 
           {view.type === 'MATCH' ? (

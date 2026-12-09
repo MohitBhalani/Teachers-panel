@@ -1,4 +1,6 @@
 const Question = require('../../models/Question');
+const ChapterMapping = require('../../models/ChapterMapping');
+const { chapterIdsFor } = require('../selection/selection.service');
 const { ApiError, ok, asyncHandler } = require('../../utils/response');
 const svc = require('./questions.service');
 const imp = require('./import.service');
@@ -13,13 +15,45 @@ function imageToFields(image) {
 }
 
 const POPULATE = [
-  { path: 'board', select: 'name' },
-  { path: 'standard', select: 'name' },
-  { path: 'medium', select: 'name' },
   { path: 'subject', select: 'name' },
   { path: 'chapter', select: 'name' },
   { path: 'createdBy', select: 'name email' },
 ];
+
+/**
+ * Adds the Board / Standard / Medium / subject combination a question is shown under (from its chapter's links).
+ * A shared chapter has several combinations: the one being filtered on is preferred, else the first one.
+ *   subject      -> the subject COMBINATION { _id, name } (what the panel dropdowns use)
+ *   subjectMaster -> the master subject
+ *   combinations -> how many combinations show this question
+ */
+async function withContext(docs, preferSubjectMapping) {
+  const list = docs.map((d) => svc.format(d));
+  const chapterIds = [...new Set(list.map((q) => String(q.chapter?._id || q.chapter)))];
+  const links = await ChapterMapping.find({ chapter: { $in: chapterIds } })
+    .populate({ path: 'subjectMapping', select: 'name board medium standard', populate: [{ path: 'board', select: 'name' }, { path: 'medium', select: 'name' }, { path: 'standard', select: 'name' }] })
+    .sort({ createdAt: 1 });
+  const byChapter = new Map();
+  for (const l of links) {
+    if (!l.subjectMapping) continue;
+    const k = String(l.chapter);
+    if (!byChapter.has(k)) byChapter.set(k, []);
+    byChapter.get(k).push(l.subjectMapping);
+  }
+  return list.map((q) => {
+    const sms = byChapter.get(String(q.chapter?._id || q.chapter)) || [];
+    const sm = sms.find((x) => preferSubjectMapping && String(x._id) === String(preferSubjectMapping)) || sms[0];
+    return {
+      ...q,
+      subjectMaster: q.subject,
+      board: sm?.board || null,
+      standard: sm?.standard || null,
+      medium: sm?.medium || null,
+      subject: sm ? { _id: sm._id, name: sm.name } : q.subject,
+      combinations: sms.length,
+    };
+  });
+}
 
 const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -27,11 +61,12 @@ exports.list = asyncHandler(async (req, res) => {
   const { page, limit, search, type, board, standard, medium, subject, chapter, mine, isActive } = req.query;
   const filter = {};
   if (type) filter.type = type;
-  if (board) filter.board = board;
-  if (standard) filter.standard = standard;
-  if (medium) filter.medium = medium;
-  if (subject) filter.subject = subject;
-  if (chapter) filter.chapter = chapter;
+  // Board / Medium / Standard / subject combination -> the chapters linked under them
+  const chapterIds = await chapterIdsFor({ board, medium, standard, subject });
+  if (chapter) {
+    if (chapterIds && !chapterIds.some((c) => String(c) === chapter)) filter.chapter = { $in: [] };
+    else filter.chapter = chapter;
+  } else if (chapterIds) filter.chapter = { $in: chapterIds };
   if (isActive !== undefined) filter.isActive = isActive;
   if (mine) filter.createdBy = req.user._id;
   if (search) filter.text = new RegExp(escapeRx(search), 'i');
@@ -40,13 +75,13 @@ exports.list = asyncHandler(async (req, res) => {
     Question.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).populate(POPULATE),
     Question.countDocuments(filter),
   ]);
-  return ok(res, { items: docs.map(svc.format), total, page, limit });
+  return ok(res, { items: await withContext(docs, subject), total, page, limit });
 });
 
 exports.get = asyncHandler(async (req, res) => {
   const doc = await Question.findById(req.params.id).populate(POPULATE);
   if (!doc) throw new ApiError(404, 'Question not found');
-  return ok(res, svc.format(doc));
+  return ok(res, (await withContext([doc]))[0]);
 });
 
 exports.create = asyncHandler(async (req, res) => {
@@ -65,7 +100,7 @@ exports.create = asyncHandler(async (req, res) => {
     createdBy: req.user._id,
   });
   const full = await Question.findById(doc._id).populate(POPULATE);
-  return ok(res, svc.format(full), 'Question created', 201);
+  return ok(res, (await withContext([full], req.body.subject))[0], 'Question created', 201);
 });
 
 // ---------- Excel import ----------
@@ -132,7 +167,7 @@ exports.update = asyncHandler(async (req, res) => {
   if (oldImage.url && oldImage.url !== doc.imageUrl) await releaseImage(oldImage.url, oldImage.publicId);
 
   const full = await Question.findById(doc._id).populate(POPULATE);
-  return ok(res, svc.format(full), 'Question updated');
+  return ok(res, (await withContext([full], req.body.subject))[0], 'Question updated');
 });
 
 // Needs the questions.delete permission - checked in the route

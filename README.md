@@ -18,7 +18,7 @@ cd backend
 npm install
 cp .env.example .env        # JWT_SECRET vagere badlo
 npm run seed:admin          # Super Admin (admin@example.com / Admin@12345 - .env ma badli shako)
-npm run seed:masters        # Default board GSEB + mediums (Gujarati / Hindi / English). Plans (price per subject) panel ma set karo
+npm run seed:masters        # Default board GSEB + mediums (Gujarati / Hindi / English), mediums GSEB sathe linked. Plans (price per subject) panel ma set karo
 
 cd ../panel
 npm install
@@ -37,7 +37,7 @@ cd backend
 npm test            # badhi suites (~8 min, temp databases banave ane delete kare)
 npm test -- m3 m8   # fakt aa suites
 ```
-Suites: `m3` Questions · `m4` Excel import · `m5` App login/profile · `m6` Test/result/history · `m7` Question images · `m8` Subscription (per child + subject) · `m9` Orders/Transactions · `m10` Selection (boards, mediums, bulk standards) · `m11` Match questions + strict Excel import · `m13` Permissions/roles · `m14` App session, OTP block, account delete · `m15` Subscription lock ON.
+Suites: `m3` Questions · `m4` Excel import · `m5` App login/profile · `m6` Test/result/history · `m7` Question images · `m8` Subscription (per child + subject) · `m9` Orders/Transactions · `m10` Selection (masters + mappings, strict order, duplicate prevention, data upgrade) · `m11` Match questions + strict Excel import · `m13` Permissions/roles · `m14` App session, OTP block, account delete · `m15` Subscription lock ON.
 
 ## Important settings (`backend/.env`)
 | Key | Meaning |
@@ -52,8 +52,8 @@ Suites: `m3` Questions · `m4` Excel import · `m5` App login/profile · `m6` Te
 ## Modules
 | | |
 |---|---|
-| Panel | Teachers + Roles (permission-wise sidebar, Super Admin e badha toggles) · Selection (Board / Standard (ghana boards ma ek sathe) / Medium / Subject / Chapter) · Question Bank (MCQ · Fill blank · True/False · Match "jodka jodo", Excel import with one 6-column sheet incl. Match rows (2 items + 3 options), all-or-nothing, images 5MB) · Plans (price per subject, bulk price per standard) · Orders · Transactions |
-| App APIs | OTP login (5 galat = 24h block) · sliding session (7 divas) · Parent/Child profiles (no child limit) · account soft delete + restore · Selection (board → standard → medium → subject) · exact-marks paper (1 mark/question, no timer, no negative) + shuffle · result · history · Subscription per child + subject (31 May cycle, Razorpay) |
+| Panel | Teachers + Roles (permission-wise sidebar, Super Admin e badha toggles) · Selection: master records + mappings, Board → Medium → Standard → Subject → Chapter (darek record ek j var, ghana combinations ma link; board-wise alag chapters) · Question Bank (MCQ · Fill blank · True/False · Match "jodka jodo", Excel import with one 6-column sheet incl. Match rows (2 items + 3 options), all-or-nothing, images 5MB) · Plans (price per subject, bulk price per standard) · Orders · Transactions |
+| App APIs | OTP login (5 galat = 24h block) · sliding session (7 divas) · Parent/Child profiles (no child limit) · account soft delete + restore · Selection (board → medium → standard → subject → chapter) · exact-marks paper (1 mark/question, no timer, no negative) + shuffle · result · history · Subscription per child + subject (31 May cycle, Razorpay) |
 
 ## Pending (decide thaya pachhi)
 SMS provider · live Razorpay + Cloudinary keys test · hosting/production setup · subscription lock enable (`ENFORCE_SUBSCRIPTION=true`) payment module live thay pachhi.

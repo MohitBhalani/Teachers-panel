@@ -30,11 +30,10 @@ const questionSchema = new mongoose.Schema(
     correctOptionId: { type: ObjectId, required() { return this.type !== 'MATCH'; } },
     marks: { type: Number, default: 1, min: 1 }, // every question is worth 1 mark
 
-    board: { type: ObjectId, ref: 'Board', required: true, index: true },
-    standard: { type: ObjectId, ref: 'Standard', required: true, index: true },
-    subject: { type: ObjectId, ref: 'Subject', required: true, index: true },
+    // A question belongs to a CHAPTER (master). The chapter can be linked to several Board/Medium/Standard
+    // combinations (ChapterMapping), so the question is shared by all of them.
+    subject: { type: ObjectId, ref: 'Subject', required: true, index: true }, // master subject, taken from the chapter
     chapter: { type: ObjectId, ref: 'Chapter', required: true, index: true },
-    medium: { type: ObjectId, ref: 'Medium', required: true, index: true }, // taken from the subject
 
     source: { type: String, enum: ['MANUAL', 'EXCEL'], default: 'MANUAL' },
     importBatch: { type: String, default: null, index: true }, // set for Excel imports (used to roll back a failed import)

@@ -33,6 +33,7 @@ const exists = (publicId) => fs.existsSync(fileOf(publicId));
 (async () => {
   await mongoose.connect(process.env.MONGO_URI);
   const admin = (await call('POST', '/panel/auth/login', { email: 'admin@example.com', password: 'Admin@12345' })).j.data.token;
+  const SEL = require('./helpers/selection')((m, p, b) => call(m, '/panel/selection' + p, b, admin));
   await call('POST', '/panel/teachers', { name: 'Teacher Img', email: 'timg@t.com', password: 'pass1234', permissions: ['questions.create'] }, admin);
   await call('POST', '/panel/teachers', { name: 'Teacher Img2', email: 'timg2@t.com', password: 'pass1234', permissions: ['questions.create', 'questions.edit', 'questions.delete'] }, admin);
   const teacher = (await call('POST', '/panel/auth/login', { email: 'timg@t.com', password: 'pass1234' })).j.data.token;
@@ -99,11 +100,11 @@ const exists = (publicId) => fs.existsSync(fileOf(publicId));
 
   // ================= questions with image =================
   const bid = (await call('GET', '/panel/selection/boards', null, admin)).j.data.items[0]._id;
-  const std = (await call('POST', '/panel/selection/standards', { name: 'Std 7', board: bid }, admin)).j.data._id;
+  const std = await SEL.standard({ board: bid, name: 'Std 7' });
   const MED = (await call('GET', '/panel/selection/mediums', null, admin)).j.data.items[0]._id;
-  const sub = (await call('POST', '/panel/selection/subjects', { name: 'Geography', standard: std, medium: MED, marksOptions: [2] }, admin)).j.data._id;
-  const ch = (await call('POST', '/panel/selection/chapters', { name: 'Maps', subject: sub }, admin)).j.data._id;
-  const ch2 = (await call('POST', '/panel/selection/chapters', { name: 'Other', subject: sub }, admin)).j.data._id;
+  const sub = await SEL.subject({ board: bid, medium: MED, standard: std, name: 'Geography', marksOptions: [2] });
+  const ch = await SEL.chapter(sub, 'Maps');
+  const ch2 = await SEL.chapter(sub, 'Other');
   const mk = (text, image, chapter = ch2, token = admin) => call('POST', '/panel/questions', { type: 'MCQ', text, chapter, marks: 1, correctAnswer: 'right', wrongAnswers: ['w1', 'w2', 'w3'], ...(image !== undefined ? { image } : {}) }, token);
   const up = async (buf = PNG) => (await upload(buf, 'q.png', { token: admin })).j.data;
 

@@ -8,18 +8,13 @@ const key = (s) => clean(s).toLowerCase();
 const newId = () => new mongoose.Types.ObjectId();
 
 /**
- * Derives board / standard / medium / subject from the chapter (the client is not trusted for these).
+ * A question belongs to a chapter (master); its master subject is taken from the chapter (the client is not trusted).
+ * The Board / Medium / Standard come from the chapter's links (ChapterMapping), so a shared chapter shares its questions.
  */
 async function resolveChain(chapterId) {
-  const chapter = await Chapter.findById(chapterId).populate({ path: 'subject', populate: { path: 'standard' } });
-  if (!chapter || !chapter.subject || !chapter.subject.standard) throw new ApiError(400, 'Chapter not found');
-  return {
-    chapter: chapter._id,
-    subject: chapter.subject._id,
-    standard: chapter.subject.standard._id,
-    board: chapter.subject.standard.board,
-    medium: chapter.subject.medium,
-  };
+  const chapter = await Chapter.findById(chapterId).select('subject');
+  if (!chapter || !chapter.subject) throw new ApiError(400, 'Chapter not found');
+  return { chapter: chapter._id, subject: chapter.subject };
 }
 
 function buildMatchFields(payload, text, existingOptions, existingItems) {

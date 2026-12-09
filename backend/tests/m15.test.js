@@ -20,13 +20,14 @@ const appLogin = async (mobile, name) => {
 (async () => {
   const admin = (await call('POST', '/panel/auth/login', { email: 'admin@example.com', password: 'Admin@12345' })).j.data.token;
   const A = (m, p, b) => call(m, '/panel' + p, b, admin);
+  const SEL = require('./helpers/selection')((m, p, b) => A(m, '/selection' + p, b));
   const board = (await A('GET', '/selection/boards')).j.data.items[0]._id;
   const GUJ = (await A('GET', '/selection/mediums')).j.data.items.find((m) => m.name === 'Gujarati')._id;
-  const std = (await A('POST', '/selection/standards', { name: 'Std 10', board })).j.data._id;
-  const maths = (await A('POST', '/selection/subjects', { name: 'Maths', standard: std, medium: GUJ, marksOptions: [5] })).j.data._id;
-  const sci = (await A('POST', '/selection/subjects', { name: 'Science', standard: std, medium: GUJ, marksOptions: [5] })).j.data._id;
+  const std = await SEL.standard({ board: board, name: 'Std 10' });
+  const maths = await SEL.subject({ board: board, medium: GUJ, standard: std, name: 'Maths', marksOptions: [5] });
+  const sci = await SEL.subject({ board: board, medium: GUJ, standard: std, name: 'Science', marksOptions: [5] });
   const mkChapterWithQuestions = async (subject, tag) => {
-    const ch = (await A('POST', '/selection/chapters', { name: `${tag} Ch1`, subject })).j.data._id;
+    const ch = await SEL.chapter(subject, `${tag} Ch1`);
     for (let i = 1; i <= 6; i++) {
       const r = await A('POST', '/questions', { type: 'MCQ', text: `${tag} q${i}`, chapter: ch, correctAnswer: 'right', wrongAnswers: ['w1', 'w2', 'w3'] });
       if (r.s !== 201) throw new Error('question failed ' + J(r));

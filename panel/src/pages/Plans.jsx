@@ -78,7 +78,7 @@ export default function Plans() {
         await api.put(`/panel/plans/${modal.plan._id}`, { yearlyPrice, description: form.description.trim(), isActive: form.isActive });
         toast('Plan updated');
       } else {
-        const r = await api.post('/panel/plans/bulk', { standard: formSel.standard, ...(formSel.medium ? { medium: formSel.medium } : {}), yearlyPrice, overwrite });
+        const r = await api.post('/panel/plans/bulk', { board: formSel.board, standard: formSel.standard, ...(formSel.medium ? { medium: formSel.medium } : {}), yearlyPrice, overwrite });
         toast(r.data.message);
       }
       setModal(null);
@@ -126,7 +126,7 @@ export default function Plans() {
 
       <div className="card">
         <div className="filters">
-          <CascadeSelect value={sel} onChange={changeSel} levels={['board', 'standard', 'medium', 'subject']} optionalLevels={['standard', 'medium', 'subject']} />
+          <CascadeSelect value={sel} onChange={changeSel} levels={['board', 'medium', 'standard', 'subject']} optionalLevels={['standard', 'medium', 'subject']} />
           <div className="field">
             <label>Status</label>
             <select className="select" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
@@ -198,11 +198,11 @@ export default function Plans() {
             <ErrorBox>{formError}</ErrorBox>
 
             {modal.mode === 'create' && (
-              <CascadeSelect value={formSel} onChange={setFormSel} levels={['board', 'standard', 'medium', 'subject']} activeOnly required />
+              <CascadeSelect value={formSel} onChange={setFormSel} levels={['board', 'medium', 'standard', 'subject']} activeOnly required />
             )}
             {modal.mode === 'bulk' && (
               <>
-                <CascadeSelect value={formSel} onChange={setFormSel} levels={['board', 'standard', 'medium']} optionalLevels={['medium']} activeOnly required />
+                <CascadeSelect value={formSel} onChange={setFormSel} levels={['board', 'medium', 'standard']} optionalLevels={['medium']} activeOnly required />
                 <div className="alert info"><Info size={18} /><span>The price is set for <b>every active subject</b> of this standard{formSel.medium ? ' in the chosen medium' : ' (all mediums)'}. Subjects can be changed individually later.</span></div>
               </>
             )}

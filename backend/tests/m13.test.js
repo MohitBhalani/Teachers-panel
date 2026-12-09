@@ -18,6 +18,7 @@ const sameSet = (a, b) => J([...a].sort()) === J([...b].sort());
   await mongoose.connect(process.env.MONGO_URI);
   const admin = (await call('POST', '/auth/login', { email: 'admin@example.com', password: 'Admin@12345' })).j.data;
   const A = (m, p, b) => call(m, p, b, admin.token);
+  const SEL = require('./helpers/selection')((m, p, b) => A(m, '/selection' + p, b));
   const { KEYS } = require(path.join(ROOT, 'src/modules/permissions/catalog'));
 
   // ================= catalog + default roles =================
@@ -35,9 +36,9 @@ const sameSet = (a, b) => J([...a].sort()) === J([...b].sort());
   // ================= data for question tests =================
   const bid = (await A('POST', '/selection/boards', { name: 'GSEB' })).j.data._id;
   const MED = (await A('GET', '/selection/mediums')).j.data.items[0]._id;
-  const std = (await A('POST', '/selection/standards', { name: 'Std 5', board: bid })).j.data._id;
-  const sub = (await A('POST', '/selection/subjects', { name: 'Maths', standard: std, medium: MED })).j.data._id;
-  const ch = (await A('POST', '/selection/chapters', { name: 'Ch 1', subject: sub })).j.data._id;
+  const std = await SEL.standard({ board: bid, name: 'Std 5' });
+  const sub = await SEL.subject({ board: bid, medium: MED, standard: std, name: 'Maths' });
+  const ch = await SEL.chapter(sub, 'Ch 1');
   const qBody = (text) => ({ type: 'MCQ', text, chapter: ch, correctAnswer: 'a', wrongAnswers: ['b', 'c', 'd'] });
 
   // ================= default teacher: edit yes, delete no =================
@@ -65,7 +66,7 @@ const sameSet = (a, b) => J([...a].sort()) === J([...b].sort());
   await denied('create board', 'POST', '/selection/boards', { name: 'Hack' });
   await denied('edit board', 'PUT', `/selection/boards/${bid}`, { name: 'Hack' });
   await denied('delete chapter', 'DELETE', `/selection/chapters/${ch}`);
-  await denied('bulk standard', 'POST', '/selection/standards/bulk', { name: 'S', boards: [bid] });
+  await denied('link standard', 'POST', '/selection/standard-mappings', { board: bid, medium: MED, standards: [std] });
   await denied('see plans', 'GET', '/plans');
   await denied('create plan', 'POST', '/plans', {});
   await denied('see orders', 'GET', '/orders');
@@ -131,8 +132,10 @@ const sameSet = (a, b) => J([...a].sort()) === J([...b].sort());
   check('selection.manage can add a board', r.s === 201, J(r));
   const icse = r.j.data._id;
   check('selection.manage can edit and delete it', (await call('PUT', `/selection/boards/${icse}`, { name: 'ICSE 2' }, T)).s === 200 && (await call('DELETE', `/selection/boards/${icse}`, null, T)).s === 200);
-  r = await call('POST', '/selection/standards/bulk', { name: 'Std 6', boards: [bid] }, T);
-  check('selection.manage can use the bulk create too', r.s === 201, J(r));
+  r = await call('POST', '/selection/standards', { name: 'Std 6' }, T);
+  check('selection.manage can create a master standard', r.s === 201, J(r));
+  r = await call('POST', '/selection/standard-mappings', { board: bid, medium: MED, standards: [r.j.data._id] }, T);
+  check('selection.manage can link it (Board + Medium -> Standard)', r.s === 201, J(r));
   check('selection.manage did NOT open payments / teachers / roles', (await call('GET', '/orders', null, T)).s === 403 && (await call('GET', '/teachers', null, T)).s === 403 && (await call('GET', '/roles', null, T)).s === 403);
 
   // ================= roles =================

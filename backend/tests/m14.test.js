@@ -155,11 +155,12 @@ const login = async (mobile, role = 'PARENT', name) => {
   // some data: a result history entry (needs a subject/chapter/question) - build it through the panel API
   const admin = (await call('POST', '/panel/auth/login', { email: 'admin@example.com', password: 'Admin@12345' })).j.data.token;
   const A = (m, pth, b) => call(m, '/panel' + pth, b, admin);
+  const SEL = require('./helpers/selection')((m, p, b) => A(m, '/selection' + p, b));
   const bid = (await A('POST', '/selection/boards', { name: 'GSEB' })).j.data._id;
   const MED = (await A('GET', '/selection/mediums')).j.data.items[0]._id;
-  const std = (await A('POST', '/selection/standards', { name: 'Std 4', board: bid })).j.data._id;
-  const sub = (await A('POST', '/selection/subjects', { name: 'Maths', standard: std, medium: MED, marksOptions: [1] })).j.data._id;
-  const ch = (await A('POST', '/selection/chapters', { name: 'C1', subject: sub })).j.data._id;
+  const std = await SEL.standard({ board: bid, name: 'Std 4' });
+  const sub = await SEL.subject({ board: bid, medium: MED, standard: std, name: 'Maths', marksOptions: [1] });
+  const ch = await SEL.chapter(sub, 'C1');
   await A('POST', '/questions', { type: 'MCQ', text: 'Delete test question', chapter: ch, correctAnswer: 'a', wrongAnswers: ['b', 'c', 'd'] });
   const t = (await call('POST', '/app/tests/start', { profileId: kid, subjectId: sub, chapterIds: [ch], totalMarks: 1 }, d.token)).j.data;
   r = await call('POST', `/app/tests/${t.attemptId}/submit`, {}, d.token);

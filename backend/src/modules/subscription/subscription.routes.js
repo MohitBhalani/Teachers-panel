@@ -8,7 +8,7 @@ const ctrl = require('./subscription.controller');
 const objectId = Joi.string().hex().length(24);
 
 const orderSchema = Joi.object({ profileId: objectId.required(), planId: objectId.required() });
-const plansSchema = Joi.object({ profileId: objectId, standard: objectId, medium: objectId, subject: objectId });
+const plansSchema = Joi.object({ profileId: objectId, board: objectId, standard: objectId, medium: objectId, subject: objectId });
 const statusSchema = Joi.object({ profileId: objectId });
 const accessSchema = Joi.object({ profileId: objectId.required(), subjectId: objectId.required() });
 const verifySchema = Joi.object({

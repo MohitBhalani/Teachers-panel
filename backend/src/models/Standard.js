@@ -1,14 +1,19 @@
 const mongoose = require('mongoose');
 
+/**
+ * MASTER record: a standard exists only once (e.g. "Standard 10").
+ * It is linked to Board + Medium combinations through StandardMapping.
+ * autoIndex is off: the unique index is created by selection/defaults.js after older data has been upgraded.
+ */
 const standardSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
-    board: { type: mongoose.Schema.Types.ObjectId, ref: 'Board', required: true, index: true },
+    order: { type: Number, default: 0 },
     isActive: { type: Boolean, default: true },
   },
-  { timestamps: true }
+  { timestamps: true, autoIndex: false }
 );
 
-standardSchema.index({ board: 1, name: 1 }, { unique: true });
+standardSchema.index({ name: 1 }, { unique: true });
 
 module.exports = mongoose.model('Standard', standardSchema);

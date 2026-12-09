@@ -64,10 +64,11 @@ const appLogin = async (mobile, name) => {
   const mediums = (await S('GET', '/mediums')).j.data.items;
   const GUJ = mediums.find((m) => m.name === 'Gujarati')._id;
   const ENG = mediums.find((m) => m.name === 'English')._id;
-  const std10 = (await S('POST', '/standards', { name: 'Std 10', board })).j.data._id;
-  const std9 = (await S('POST', '/standards', { name: 'Std 9', board })).j.data._id;
-  const std8 = (await S('POST', '/standards', { name: 'Std 8', board })).j.data._id; // no subjects
-  const mkSubject = async (name, standard, medium, isActive = true) => (await S('POST', '/subjects', { name, standard, medium, marksOptions: [10], isActive })).j.data._id;
+  const SEL = require('./helpers/selection')(S);
+  const std10 = await SEL.standard({ board, name: 'Std 10' });
+  const std9 = await SEL.standard({ board, name: 'Std 9' });
+  const std8 = await SEL.standard({ board, name: 'Std 8' }); // no subjects
+  const mkSubject = (name, standard, medium, isActive = true) => SEL.subject({ board, medium, standard, name, marksOptions: [10], isActive });
   const mathsG = await mkSubject('Maths', std10, GUJ);
   const mathsE = await mkSubject('Maths', std10, ENG);
   const sciG = await mkSubject('Science', std10, GUJ);
@@ -124,17 +125,17 @@ const appLogin = async (mobile, name) => {
   check('plan detail has schedule', r.s === 200 && r.j.data.schedule.length === 12 && r.j.data.subject.name === 'Maths');
 
   // ---- bulk: one price for every subject of a standard ----
-  r = await call('POST', '/panel/plans/bulk', { standard: std9, yearlyPrice: 300 }, teacher);
+  r = await call('POST', '/panel/plans/bulk', { board, standard: std9, yearlyPrice: 300 }, teacher);
   check('teacher cannot bulk-create (403)', r.s === 403, r.s);
-  r = await P('POST', '/bulk', { standard: std8, yearlyPrice: 300 });
+  r = await P('POST', '/bulk', { board, standard: std8, yearlyPrice: 300 });
   check('bulk: standard without subjects -> 400', r.s === 400, J(r));
-  r = await P('POST', '/bulk', { standard: std9, medium: GUJ, yearlyPrice: 300 });
+  r = await P('POST', '/bulk', { board, standard: std9, medium: GUJ, yearlyPrice: 300 });
   check('bulk (one medium): 1 active subject -> 1 plan created (inactive subject skipped)', r.s === 201 && r.j.data.total === 1 && r.j.data.created === 1, J(r));
-  r = await P('POST', '/bulk', { standard: std9, yearlyPrice: 300 });
+  r = await P('POST', '/bulk', { board, standard: std9, yearlyPrice: 300 });
   check('bulk (all mediums): 1 created, 1 skipped (already has a plan)', r.j.data.total === 2 && r.j.data.created === 1 && r.j.data.skipped === 1 && r.j.data.updated === 0, J(r));
-  r = await P('POST', '/bulk', { standard: std9, yearlyPrice: 350, overwrite: true });
+  r = await P('POST', '/bulk', { board, standard: std9, yearlyPrice: 350, overwrite: true });
   check('bulk overwrite: both plans updated to the new price', r.j.data.updated === 2 && r.j.data.created === 0 && (await col('plans').findOne({ subject: oid(g9) })).yearlyPricePaise === 35000 && (await col('plans').findOne({ subject: oid(e9) })).yearlyPricePaise === 35000, J(r));
-  r = await P('POST', '/bulk', { standard: std9, yearlyPrice: 0 });
+  r = await P('POST', '/bulk', { board, standard: std9, yearlyPrice: 0 });
   check('bulk price 0 rejected', r.s === 400, r.s);
 
   // ================= app: users, children =================
@@ -384,12 +385,12 @@ const appLogin = async (mobile, name) => {
   r = await order(u9, u9.kid, plan);
   check('deactivated plan cannot be bought (404)', r.s === 404, J(r));
   await P('PUT', `/${plan}`, { isActive: true });
-  await S('PUT', `/subjects/${mathsG}`, { isActive: false });
+  await S('PUT', `/subject-mappings/${mathsG}`, { isActive: false });
   r = await order(u9, u9.kid, plan);
   check('plan of an inactive subject cannot be bought (404)', r.s === 404, J(r));
   r = await call('GET', `/app/subscription/plans?profileId=${u9.kid}`, null, u9.token);
   check('plan of an inactive subject is hidden in the app', !r.j.data.plans.some((p) => p.planId === plan));
-  await S('PUT', `/subjects/${mathsG}`, { isActive: true });
+  await S('PUT', `/subject-mappings/${mathsG}`, { isActive: true });
   r = await order(u9, u9.kid, plan);
   check('subject active again -> can be bought', r.s === 201, J(r));
   const kidOff = (await call('POST', '/app/profiles', { name: 'Kid Off' }, u9.token)).j.data.id;

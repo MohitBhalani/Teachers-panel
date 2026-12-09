@@ -13,7 +13,7 @@ const orderSchema = new mongoose.Schema(
     user: { type: ObjectId, ref: 'AppUser', required: true, index: true }, // who pays (parent or the child account)
     profile: { type: ObjectId, ref: 'Profile', index: true }, // the child the subject is bought for
     plan: { type: ObjectId, ref: 'Plan', required: true },
-    subject: { type: ObjectId, ref: 'Subject', index: true },
+    subject: { type: ObjectId, ref: 'SubjectMapping', index: true }, // subject combination (SubjectMapping)
     planName: { type: String, required: true }, // e.g. "Maths"
 
     // snapshot (for the panel / CSV)

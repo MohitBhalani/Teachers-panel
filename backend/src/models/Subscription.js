@@ -7,7 +7,7 @@ const subscriptionSchema = new mongoose.Schema(
   {
     user: { type: ObjectId, ref: 'AppUser', required: true, index: true }, // payer
     profile: { type: ObjectId, ref: 'Profile', index: true }, // the child who gets access
-    subject: { type: ObjectId, ref: 'Subject', index: true },
+    subject: { type: ObjectId, ref: 'SubjectMapping', index: true }, // subject combination (SubjectMapping)
     plan: { type: ObjectId, ref: 'Plan', required: true },
     planName: { type: String, required: true },
     order: { type: ObjectId, ref: 'Order', required: true, unique: true }, // one order = one subscription

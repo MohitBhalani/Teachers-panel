@@ -13,14 +13,15 @@ const check = (name, cond, extra = '') => { (cond ? pass++ : fail++); console.lo
 
 (async () => {
   const a = (await call('POST', '/auth/login', { email: 'admin@example.com', password: 'Admin@12345' })).j.data.token;
+  const SEL = require('./helpers/selection')((m, p, b) => call(m, '/selection' + p, b, a));
   const boards = (await call('GET', '/selection/boards', null, a)).j.data;
   check('default limit/page applied (query defaults)', boards.limit === 100 && boards.page === 1, JSON.stringify([boards.limit, boards.page]));
   const bid = boards.items[0]._id;
-  const std = (await call('POST', '/selection/standards', { name: 'Std 10', board: bid }, a)).j.data._id;
+  const std = await SEL.standard({ board: bid, name: 'Std 10' });
   const MED = (await call('GET', '/selection/mediums', null, a)).j.data.items[0]._id;
-  const sub = (await call('POST', '/selection/subjects', { name: 'Maths', standard: std, medium: MED, marksOptions: [24, 50, 100] }, a)).j.data._id;
-  const ch = (await call('POST', '/selection/chapters', { name: 'Ch 1', subject: sub }, a)).j.data._id;
-  const ch2 = (await call('POST', '/selection/chapters', { name: 'Ch 2', subject: sub }, a)).j.data._id;
+  const sub = await SEL.subject({ board: bid, medium: MED, standard: std, name: 'Maths', marksOptions: [24, 50, 100] });
+  const ch = await SEL.chapter(sub, 'Ch 1');
+  const ch2 = await SEL.chapter(sub, 'Ch 2');
 
   // teachers
   const mk = async (name, email, perms) => (await call('POST', '/teachers', { name, email, password: 'pass1234', permissions: perms }, a)).j.data._id;

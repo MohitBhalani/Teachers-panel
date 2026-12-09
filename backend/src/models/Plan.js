@@ -8,7 +8,7 @@ const { ObjectId } = mongoose.Schema.Types;
  */
 const planSchema = new mongoose.Schema(
   {
-    subject: { type: ObjectId, ref: 'Subject' }, // required for every new plan (legacy plans without it are inactive)
+    subject: { type: ObjectId, ref: 'SubjectMapping' }, // the Board+Medium+Standard+Subject combination; required for every new plan (legacy plans without it are inactive)
     description: { type: String, trim: true, default: '' },
     yearlyPricePaise: { type: Number, required: true, min: 100 }, // min Rs.1 (Razorpay minimum)
     isActive: { type: Boolean, default: true },

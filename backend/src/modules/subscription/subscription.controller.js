@@ -1,8 +1,7 @@
 const Plan = require('../../models/Plan');
 const Order = require('../../models/Order');
 const Profile = require('../../models/Profile');
-const Subject = require('../../models/Subject');
-const Standard = require('../../models/Standard');
+const SubjectMapping = require('../../models/SubjectMapping');
 const Subscription = require('../../models/Subscription');
 const { ApiError, ok, asyncHandler } = require('../../utils/response');
 const { enforceSubscription } = require('../../config');
@@ -21,15 +20,17 @@ const ownProfile = async (req, profileId) => {
  * Filters: standard, medium, subject (so the app can show the subjects of the standard the child is studying in).
  */
 exports.plans = asyncHandler(async (req, res) => {
-  const { profileId, standard, medium, subject } = req.query;
+  const { profileId, board, standard, medium, subject } = req.query;
   if (profileId) await ownProfile(req, profileId);
 
+  // subject = subject combination id
   const sf = { isActive: true };
   if (subject) sf._id = subject;
+  if (board) sf.board = board;
   if (medium) sf.medium = medium;
   if (standard) sf.standard = standard;
-  const subjectIds = (await Subject.find(sf).select('_id').lean()).map((s) => s._id);
-  const plans = await Plan.find({ isActive: true, subject: { $in: subjectIds } }).populate(svc.PLAN_POPULATE);
+  const subjectIds = await SubjectMapping.distinct('_id', sf);
+  const plans = await svc.usablePlans(await Plan.find({ isActive: true, subject: { $in: subjectIds } }).populate(svc.PLAN_POPULATE));
 
   const owned = new Map();
   if (profileId) {
@@ -39,7 +40,6 @@ exports.plans = asyncHandler(async (req, res) => {
 
   const now = new Date();
   const items = plans
-    .filter((p) => svc.planUsable(p))
     .map((p) => {
       const s = p.subject;
       const sub = owned.get(String(s._id));
@@ -47,8 +47,8 @@ exports.plans = asyncHandler(async (req, res) => {
         planId: p._id,
         subject: { id: s._id, name: s.name },
         standard: { id: s.standard._id, name: s.standard.name },
-        board: { id: s.standard.board._id, name: s.standard.board.name },
-        medium: s.medium ? { id: s.medium._id, name: s.medium.name } : null,
+        board: { id: s.board._id, name: s.board.name },
+        medium: { id: s.medium._id, name: s.medium.name },
         description: p.description,
         payable: svc.quoteView(pricing.quote(now, p.yearlyPricePaise)),
         purchased: sub ? { endsAt: sub.endsAt, daysLeft: Math.max(0, Math.ceil((sub.endsAt - now) / 86400000)) } : null,
@@ -107,4 +107,3 @@ exports.webhook = asyncHandler(async (req, res) => {
   return res.json({ success: true, ...result }); // always 200 (so Razorpay does not retry)
 });
 
-module.exports.Standard = Standard;

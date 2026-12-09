@@ -1,7 +1,6 @@
 const mongoose = require('mongoose');
 const Profile = require('../../models/Profile');
-const Subject = require('../../models/Subject');
-const Chapter = require('../../models/Chapter');
+const { usableSubjectMapping, usableChapters, namesOf } = require('../selection/selection.service');
 const Question = require('../../models/Question');
 const TestAttempt = require('../../models/TestAttempt');
 const { ApiError, ok, asyncHandler } = require('../../utils/response');
@@ -148,10 +147,9 @@ exports.start = asyncHandler(async (req, res) => {
   const profile = await Profile.findOne({ _id: profileId, user: req.appUser._id, isActive: true });
   if (!profile) throw new ApiError(404, 'Profile not found');
 
-  const subject = await Subject.findOne({ _id: subjectId, isActive: true }).populate([{ path: 'standard', populate: { path: 'board' } }, { path: 'medium' }]);
-  if (!subject || !subject.standard || !subject.standard.isActive || !subject.standard.board || !subject.standard.board.isActive) {
-    throw new ApiError(404, 'Subject not found');
-  }
+  // subjectId = subject combination (board + medium + standard + subject); everything on the way must be active
+  const subject = await usableSubjectMapping(subjectId);
+  if (!subject) throw new ApiError(404, 'Subject not found');
   if (!subject.marksOptions.includes(totalMarks)) {
     throw new ApiError(400, `${totalMarks} marks is not available for this subject (options: ${subject.marksOptions.join(', ') || 'none'})`);
   }
@@ -162,7 +160,7 @@ exports.start = asyncHandler(async (req, res) => {
   }
 
   const ids = [...new Set(chapterIds)];
-  const chapters = await Chapter.find({ _id: { $in: ids }, subject: subject._id, isActive: true }).sort({ order: 1, createdAt: 1 });
+  const chapters = (await usableChapters(subject._id)).filter((l) => ids.includes(String(l.chapter._id))).map((l) => l.chapter);
   if (chapters.length !== ids.length) throw new ApiError(400, 'The selected chapters do not belong to this subject (or are inactive)');
 
   const questions = await Question.find({ chapter: { $in: chapters.map((c) => c._id) }, isActive: true })
@@ -181,16 +179,13 @@ exports.start = asyncHandler(async (req, res) => {
   const attempt = await TestAttempt.create({
     user: req.appUser._id,
     profile: profile._id,
-    board: subject.standard.board._id,
+    board: subject.board._id,
     standard: subject.standard._id,
-    medium: subject.medium?._id,
+    medium: subject.medium._id,
     subject: subject._id,
     chapters: chapters.map((c) => c._id),
     meta: {
-      boardName: subject.standard.board.name,
-      standardName: subject.standard.name,
-      mediumName: subject.medium?.name,
-      subjectName: subject.name,
+      ...namesOf(subject),
       chapterNames: chapters.map((c) => c.name),
     },
     totalMarks,

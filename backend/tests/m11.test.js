@@ -15,12 +15,13 @@ const oid = (s) => new mongoose.Types.ObjectId(s);
   await mongoose.connect(process.env.MONGO_URI);
   const admin = (await call('POST', '/panel/auth/login', { email: 'admin@example.com', password: 'Admin@12345' })).j.data.token;
   const A = (m, p, b) => call(m, '/panel' + p, b, admin);
+  const SEL = require('./helpers/selection')((m, p, b) => A(m, '/selection' + p, b));
   const bid = (await A('GET', '/selection/boards')).j.data.items[0]._id;
   const MED = (await A('GET', '/selection/mediums')).j.data.items[0]._id;
-  const std = (await A('POST', '/selection/standards', { name: 'Std 6', board: bid })).j.data._id;
-  const sub = (await A('POST', '/selection/subjects', { name: 'English', standard: std, medium: MED, marksOptions: [5] })).j.data._id;
-  const ch = (await A('POST', '/selection/chapters', { name: 'Grammar', subject: sub })).j.data._id;
-  const ch2 = (await A('POST', '/selection/chapters', { name: 'Spare', subject: sub })).j.data._id;
+  const std = await SEL.standard({ board: bid, name: 'Std 6' });
+  const sub = await SEL.subject({ board: bid, medium: MED, standard: std, name: 'English', marksOptions: [5] });
+  const ch = await SEL.chapter(sub, 'Grammar');
+  const ch2 = await SEL.chapter(sub, 'Spare');
 
   // ================= marks are always 1 =================
   const mcq = { type: 'MCQ', text: 'Marks test question?', chapter: ch2, correctAnswer: 'a', wrongAnswers: ['b', 'c', 'd'] };
@@ -220,7 +221,7 @@ const oid = (s) => new mongoose.Types.ObjectId(s);
   r = await start();
   // (T2 was deleted, so chapter has only 4 questions now -> 5-mark paper impossible; use a fresh 4-mark option)
   check('after deleting a question a 5-mark paper is no longer possible (400)', r.s === 400 && /4 marks/.test(r.j.message), J(r));
-  await A('PUT', `/selection/subjects/${sub}`, { marksOptions: [4] });
+  await A('PUT', `/selection/subject-mappings/${sub}`, { marksOptions: [4] });
   const Y = (await call('POST', '/app/tests/start', { profileId: kid, subjectId: sub, chapterIds: [ch], totalMarks: 4 }, app)).j.data;
   const ysnap = await col('testattempts').findOne({ _id: oid(Y.attemptId) });
   const perfect = Y.questions.map((q) => {

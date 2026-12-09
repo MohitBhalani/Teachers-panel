@@ -22,19 +22,20 @@ const snap = async (id) => mongoose.connection.collection('testattempts').findOn
   // ================= panel data =================
   const admin = (await call('POST', '/panel/auth/login', { email: 'admin@example.com', password: 'Admin@12345' })).j.data.token;
   const P = (m, p, b) => call(m, '/panel' + p, b, admin);
+  const SEL = require('./helpers/selection')((m, p, b) => P(m, '/selection' + p, b));
   const bid = (await P('GET', '/selection/boards')).j.data.items[0]._id;
-  const std = (await P('POST', '/selection/standards', { name: 'Std 10', board: bid })).j.data._id;
-  const stdOff = (await P('POST', '/selection/standards', { name: 'Std 11', board: bid, isActive: false })).j.data._id;
+  const std = await SEL.standard({ board: bid, name: 'Std 10' });
+  const stdOff = await SEL.standard({ board: bid, name: 'Std 11', isActive: false });
   const MED = (await P('GET', '/selection/mediums')).j.data.items[0]._id;
-  const maths = (await P('POST', '/selection/subjects', { name: 'Maths', standard: std, medium: MED, marksOptions: [10, 25, 60] })).j.data._id;
-  await P('POST', '/selection/subjects', { name: 'Hidden Subj', standard: std, medium: MED, marksOptions: [10], isActive: false });
-  const sci = (await P('POST', '/selection/subjects', { name: 'Science', standard: std, medium: MED, marksOptions: [100] })).j.data._id;
-  const odd = (await P('POST', '/selection/subjects', { name: 'Odd', standard: std, medium: MED, marksOptions: [3] })).j.data._id;
-  const c1 = (await P('POST', '/selection/chapters', { name: 'C1', subject: maths, order: 1 })).j.data._id;
-  const c2 = (await P('POST', '/selection/chapters', { name: 'C2', subject: maths, order: 2 })).j.data._id;
-  const c3 = (await P('POST', '/selection/chapters', { name: 'C3 inactive', subject: maths, order: 3, isActive: false })).j.data._id;
-  const sc1 = (await P('POST', '/selection/chapters', { name: 'S1', subject: sci })).j.data._id;
-  const oc1 = (await P('POST', '/selection/chapters', { name: 'O1', subject: odd })).j.data._id;
+  const maths = await SEL.subject({ board: bid, medium: MED, standard: std, name: 'Maths', marksOptions: [10, 25, 60] });
+  await SEL.subject({ board: bid, medium: MED, standard: std, name: 'Hidden Subj', marksOptions: [10], isActive: false });
+  const sci = await SEL.subject({ board: bid, medium: MED, standard: std, name: 'Science', marksOptions: [100] });
+  const odd = await SEL.subject({ board: bid, medium: MED, standard: std, name: 'Odd', marksOptions: [3] });
+  const c1 = await SEL.chapter(maths, 'C1', { order: 1 });
+  const c2 = await SEL.chapter(maths, 'C2', { order: 2 });
+  const c3 = await SEL.chapter(maths, 'C3 inactive', { order: 3, isActive: false });
+  const sc1 = await SEL.chapter(sci, 'S1');
+  const oc1 = await SEL.chapter(odd, 'O1');
 
   const mkQ = async (chapter, text, marks, type = 'MCQ', extra = {}) => {
     const body = type === 'TRUE_FALSE'

@@ -23,12 +23,13 @@ const J = (x) => JSON.stringify(x);
 (async () => {
   await mongoose.connect(process.env.MONGO_URI);
   const a = (await json('POST', '/auth/login', { email: 'admin@example.com', password: 'Admin@12345' })).j.data.token;
+  const SEL = require('./helpers/selection')((m, p, b) => json(m, '/selection' + p, b, a));
   const bid = (await json('GET', '/selection/boards', null, a)).j.data.items[0]._id;
   const MED = (await json('GET', '/selection/mediums', null, a)).j.data.items[0]._id;
-  const std = (await json('POST', '/selection/standards', { name: 'Std 9', board: bid }, a)).j.data._id;
-  const sub = (await json('POST', '/selection/subjects', { name: 'Science', standard: std, medium: MED }, a)).j.data._id;
-  const ch = (await json('POST', '/selection/chapters', { name: 'Ch A', subject: sub }, a)).j.data._id;
-  const ch2 = (await json('POST', '/selection/chapters', { name: 'Ch B', subject: sub }, a)).j.data._id;
+  const std = await SEL.standard({ board: bid, name: 'Std 9' });
+  const sub = await SEL.subject({ board: bid, medium: MED, standard: std, name: 'Science' });
+  const ch = await SEL.chapter(sub, 'Ch A');
+  const ch2 = await SEL.chapter(sub, 'Ch B');
   await json('POST', '/teachers', { name: 'Teacher Imp', email: 'imp@t.com', password: 'pass1234' }, a);
   const t = (await json('POST', '/auth/login', { email: 'imp@t.com', password: 'pass1234' })).j.data.token;
   const count = (chapter = ch) => mongoose.connection.collection('questions').countDocuments({ chapter: new mongoose.Types.ObjectId(chapter) });
@@ -118,8 +119,8 @@ const J = (x) => JSON.stringify(x);
   await single('invalid Question Type', [['ESSAY', 'Bad type question', 'a', 'b', 'c', 'd']], /not valid/);
 
   // ================= MATCH ("match the following"): 1 row = 2 items + 2 answers + 1 extra option, all in the 6 columns =================
-  const ch3 = (await json('POST', '/selection/chapters', { name: 'Ch Match', subject: sub }, a)).j.data._id;
-  const ch4 = (await json('POST', '/selection/chapters', { name: 'Ch Match 2', subject: sub }, a)).j.data._id;
+  const ch3 = await SEL.chapter(sub, 'Ch Match');
+  const ch4 = await SEL.chapter(sub, 'Ch Match 2');
   const mrow = (items, answers, extra = '', w2 = '', w3 = '', type = 'MATCH') => [type, items.join('\n'), answers.join('\n'), extra, w2, w3];
   await single('MATCH with 1 item only', [mrow(['India'], ['Delhi', 'Paris'], 'Rome')], /exactly 2 items/, ch3);
   await single('MATCH with 3 items', [mrow(['India', 'France', 'Italy'], ['Delhi', 'Paris'], 'Rome')], /exactly 2 items/, ch3);
@@ -174,8 +175,8 @@ const J = (x) => JSON.stringify(x);
   check('file with extra (Match) columns from an older template -> 400 "download the latest template"', r.s === 400 && /old template/.test(r.j.message) && /latest template/.test(r.j.message), J(r));
 
   // ---- end to end: a MATCH question imported from Excel can be played and graded in the student app ----
-  const subE = (await json('POST', '/selection/subjects', { name: 'E2E Subject', standard: std, medium: MED, marksOptions: [2] }, a)).j.data._id;
-  const chE = (await json('POST', '/selection/chapters', { name: 'E2E Ch', subject: subE }, a)).j.data._id;
+  const subE = await SEL.subject({ board: bid, medium: MED, standard: std, name: 'E2E Subject', marksOptions: [2] });
+  const chE = await SEL.chapter(subE, 'E2E Ch');
   r = await imp(await fill([mrow(['India', 'France'], ['Delhi', 'Paris'], 'Rome'), mrow(['Cow', 'Cat'], ['Moo', 'Meow'], 'Bark')]), chE);
   check('e2e: 2 MATCH rows imported', r.s === 200 && r.j.data.importedCount === 2, J(r).slice(0, 200));
   const AB = 'http://localhost:5071/api/app';
@@ -210,7 +211,7 @@ const J = (x) => JSON.stringify(x);
   check('several problems: every bad row is listed (not just the first)', r.s === 200 && r.j.data.errorCount === 2 && r.j.data.errors.map((e) => e.row).join() === '3,4', J(r.j.data.errors));
 
   // ================= all-or-nothing at scale =================
-  const c3 = (await json('POST', '/selection/chapters', { name: 'Ch C', subject: sub }, a)).j.data._id;
+  const c3 = await SEL.chapter(sub, 'Ch C');
   const hundred = Array.from({ length: 100 }, (_, i) => ok(i + 1));
   const hundredBad = hundred.map((x) => [...x]);
   hundredBad[49] = ['MCQ', 'Valid question number 50', 'right', 'w1', 'w2', 'w1']; // duplicate wrong answers in the middle
@@ -218,7 +219,7 @@ const J = (x) => JSON.stringify(x);
   check('100 rows with 1 bad row in the middle -> rejected, 0 imported', r.s === 422 && r.j.data.errorCount === 1 && r.j.data.errors[0].row === 51 && (await count(c3)) === 0, J(r).slice(0, 250));
   r = await imp(await fill(hundred), c3);
   check('the 100 valid rows import fully', r.s === 200 && r.j.data.importedCount === 100 && (await count(c3)) === 100, J(r).slice(0, 200));
-  const c4 = (await json('POST', '/selection/chapters', { name: 'Ch D', subject: sub }, a)).j.data._id;
+  const c4 = await SEL.chapter(sub, 'Ch D');
   r = await imp(await fill(Array.from({ length: 500 }, (_, i) => ok(i + 1))), c4);
   check('exactly 500 rows imports', r.s === 200 && r.j.data.importedCount === 500 && (await count(c4)) === 500, J(r).slice(0, 200));
   r = await imp(await fill(Array.from({ length: 501 }, (_, i) => ok(i + 1))), c4);

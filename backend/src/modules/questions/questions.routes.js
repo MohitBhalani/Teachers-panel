@@ -16,6 +16,7 @@ const bodySchema = Joi.object({
   type: Joi.string().valid(...QUESTION_TYPES).required(),
   text: Joi.string().trim().min(3).max(2000).required(),
   chapter: objectId.required(),
+  subject: objectId, // optional: the subject combination the panel is working in (only used to show the context)
   // (no marks field: every question is worth 1 mark)
   correctAnswer: Joi.when('type', { is: 'MATCH', then: Joi.any().strip(), otherwise: answer.required() }),
   // MCQ / FILL_BLANK: exactly 3 wrong answers; TRUE_FALSE / MATCH: not used

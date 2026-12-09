@@ -1,43 +1,75 @@
 const { ApiError, ok, asyncHandler } = require('../../utils/response');
-
-const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const { escapeRx, cleanName, nameRx } = require('./selection.service');
 
 /**
- * Selection masters (Board / Standard / Subject / Chapter) mate generic CRUD.
- * @param Model        Mongoose model
- * @param label        error message mate naam
- * @param parentField  parent ref field (e.g. 'board') ya null
- * @param ParentModel  parent model (existence check mate)
- * @param children     [{ Model, field, label }] - aa children hoy to delete block thase
- * @param populate     list/get ma populate string
- * @param sort         list sort
- * @param onSave       async (doc|null, body, existing) => void  (extra rules, e.g. default board)
+ * CRUD for one MASTER table (Board / Medium / Standard / Subject / Chapter).
+ *  - names are unique case-insensitively (inside `scopeField` when given, e.g. chapters per subject)
+ *  - allowDuplicateFlag: the body may send { allowDuplicate: true } to create a second record with the same name
+ *    (chapters only: same name but different content)
+ *  - link: { Model, field } - the mapping table; every list item gets `linkCount` (how many combinations use it)
+ *  - inUse: [{ test: async (doc) => boolean, message }] - delete is blocked while any test is true
+ *  - beforeSave(body, existing) / afterSave(doc, before) / beforeDelete(doc)
  */
-module.exports = function crudFactory({ Model, label, parentField, ParentModel, children = [], populate = '', sort = { createdAt: -1 }, beforeSave, beforeDelete, filterFields = [], extraRefs = [] }) {
-  const handleDup = (err) => {
-    if (err.code === 11000) throw new ApiError(409, `${label} already exists`);
-    throw err;
-  };
-
+module.exports = function masterCrud({
+  Model, label, sort = { name: 1 }, populate = '', filterFields = [], scopeField = null,
+  allowDuplicateFlag = false, link = null, inUse = [], refs = [], beforeSave, afterSave, beforeDelete,
+}) {
   const find = async (id) => {
     const doc = await Model.findById(id);
     if (!doc) throw new ApiError(404, `${label} not found`);
     return doc;
   };
 
+  const handleDup = (err) => {
+    if (err.code === 11000) throw new ApiError(409, `${label} already exists`);
+    throw err;
+  };
+
+  // Duplicate check (case-insensitive). Returns the duplicates found.
+  const duplicates = async (name, scope, excludeId) => {
+    const f = { name: nameRx(name) };
+    if (scopeField) f[scopeField] = scope;
+    if (excludeId) f._id = { $ne: excludeId };
+    return Model.find(f).select('name isActive').limit(20).lean();
+  };
+
+  const assertUnique = async (body, existing) => {
+    const scopeChanged = scopeField && body[scopeField] !== undefined;
+    if (body.name === undefined && !scopeChanged) return;
+    const scope = scopeField ? (body[scopeField] ?? existing?.[scopeField]) : null;
+    const dups = await duplicates(body.name ?? existing.name, scope, existing?._id);
+    if (!dups.length) return;
+    if (allowDuplicateFlag && body.allowDuplicate) return;
+    throw new ApiError(409, allowDuplicateFlag
+      ? `A ${label.toLowerCase()} named "${dups[0].name}" already exists. Link the existing one, or confirm that this one has different content`
+      : `${label} "${dups[0].name}" already exists. Select the existing record instead of creating it again`,
+    { duplicate: true, existing: dups });
+  };
+
+  const withLinkCounts = async (docs) => {
+    const items = docs.map((d) => (d.toJSON ? d.toJSON() : d));
+    if (!link || !items.length) return items;
+    const rows = await link.Model.aggregate([
+      { $match: { [link.field]: { $in: items.map((i) => i._id) } } },
+      { $group: { _id: `$${link.field}`, n: { $sum: 1 } } },
+    ]);
+    const counts = new Map(rows.map((r) => [String(r._id), r.n]));
+    return items.map((i) => ({ ...i, linkCount: counts.get(String(i._id)) || 0 }));
+  };
+
   return {
     list: asyncHandler(async (req, res) => {
       const { page, limit, search, isActive } = req.query;
       const filter = {};
-      if (parentField && req.query[parentField]) filter[parentField] = req.query[parentField];
-      filterFields.forEach((k) => { if (req.query[k]) filter[k] = req.query[k]; }); // e.g. subjects?medium=
+      filterFields.forEach((k) => { if (req.query[k]) filter[k] = req.query[k]; });
       if (isActive !== undefined) filter.isActive = isActive;
-      if (search) filter.name = new RegExp(escapeRx(search), 'i');
+      if (search) filter.name = new RegExp(escapeRx(search.trim()), 'i');
+      if (req.query.exclude?.length) filter._id = { $nin: req.query.exclude }; // e.g. hide already linked records
 
       const q = Model.find(filter).sort(sort).skip((page - 1) * limit).limit(limit);
       if (populate) q.populate(populate);
-      const [items, total] = await Promise.all([q, Model.countDocuments(filter)]);
-      return ok(res, { items, total, page, limit });
+      const [docs, total] = await Promise.all([q, Model.countDocuments(filter)]);
+      return ok(res, { items: await withLinkCounts(docs), total, page, limit });
     }),
 
     get: asyncHandler(async (req, res) => {
@@ -45,43 +77,49 @@ module.exports = function crudFactory({ Model, label, parentField, ParentModel, 
       if (populate) q.populate(populate);
       const doc = await q;
       if (!doc) throw new ApiError(404, `${label} not found`);
-      return ok(res, doc);
+      return ok(res, (await withLinkCounts([doc]))[0]);
     }),
 
     create: asyncHandler(async (req, res) => {
-      if (parentField && !(await ParentModel.exists({ _id: req.body[parentField] })))
-        throw new ApiError(400, 'Parent not found');
-      for (const r of extraRefs) {
-        if (!(await r.Model.exists({ _id: req.body[r.field] }))) throw new ApiError(400, `${r.label} not found`);
+      const body = { ...req.body, name: cleanName(req.body.name) };
+      for (const r of refs) {
+        if (!(await r.Model.exists({ _id: body[r.field] }))) throw new ApiError(400, `${r.label} not found`);
       }
-      if (beforeSave) await beforeSave(req.body, null);
+      await assertUnique(body, null);
+      if (beforeSave) await beforeSave(body, null);
+      delete body.allowDuplicate;
       try {
-        const doc = await Model.create(req.body);
+        const doc = await Model.create(body);
+        if (afterSave) await afterSave(doc, null);
         return ok(res, doc, `${label} created`, 201);
       } catch (err) {
-        handleDup(err);
+        return handleDup(err);
       }
     }),
 
     update: asyncHandler(async (req, res) => {
       const doc = await find(req.params.id);
-      if (beforeSave) await beforeSave(req.body, doc);
-      // parent change allow nathi (hierarchy tuti na jay)
-      doc.set(req.body);
+      const body = { ...req.body };
+      if (body.name !== undefined) body.name = cleanName(body.name);
+      await assertUnique(body, doc);
+      if (beforeSave) await beforeSave(body, doc);
+      delete body.allowDuplicate;
+      const before = doc.toObject();
+      doc.set(body);
       try {
         await doc.save();
       } catch (err) {
         handleDup(err);
       }
+      if (afterSave) await afterSave(doc, before);
       return ok(res, doc, `${label} updated`);
     }),
 
     remove: asyncHandler(async (req, res) => {
       const doc = await find(req.params.id);
       if (beforeDelete) await beforeDelete(doc);
-      for (const c of children) {
-        if (await c.Model.exists({ [c.field]: doc._id }))
-          throw new ApiError(409, `Delete the ${c.label} under this ${label.toLowerCase()} first`);
+      for (const u of inUse) {
+        if (await u.test(doc)) throw new ApiError(409, u.message);
       }
       await doc.deleteOne();
       return ok(res, null, `${label} deleted`);

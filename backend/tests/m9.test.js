@@ -43,12 +43,13 @@ const istShift = (days) => new Date(Date.now() + 5.5 * 3600 * 1000 + days * 8640
 (async () => {
   await mongoose.connect(process.env.MONGO_URI);
   const admin = (await call('POST', '/panel/auth/login', { email: 'admin@example.com', password: 'Admin@12345' })).j.data.token;
+  const SEL = require('./helpers/selection')((m, p, b) => call(m, '/panel/selection' + p, b, admin));
   await call('POST', '/panel/teachers', { name: 'Teacher Pay', email: 'tpay@t.com', password: 'pass1234' }, admin);
   const teacher = (await call('POST', '/panel/auth/login', { email: 'tpay@t.com', password: 'pass1234' })).j.data.token;
   const board = (await call('GET', '/panel/selection/boards', null, admin)).j.data.items[0]._id;
   const GUJ = (await call('GET', '/panel/selection/mediums', null, admin)).j.data.items.find((m) => m.name === 'Gujarati')._id;
-  const std = (await call('POST', '/panel/selection/standards', { name: 'Std 10', board }, admin)).j.data._id;
-  const subj = (await call('POST', '/panel/selection/subjects', { name: 'Maths', standard: std, medium: GUJ, marksOptions: [10] }, admin)).j.data._id;
+  const std = await SEL.standard({ board: board, name: 'Std 10' });
+  const subj = await SEL.subject({ board: board, medium: GUJ, standard: std, name: 'Maths', marksOptions: [10] });
   const plan = (await call('POST', '/panel/plans', { subject: subj, yearlyPrice: 1000 }, admin)).j.data._id;
   const A = pricing.quote(new Date(), 100000).amountPaise; // each order's amount
 

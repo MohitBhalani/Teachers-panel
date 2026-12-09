@@ -109,20 +109,25 @@ Profile object: `{ "id": "...", "name": "Aarav", "kind": "CHILD" | "SELF" }`
 
 Badha endpoints ma token joiye (`Authorization: Bearer <token>`).
 
-## 4. Selection (Board → Standard → Medium → Subject → Chapter → Marks)
+## 4. Selection (Board → Medium → Standard → Subject → Chapter → Marks)
 
-Board **independent** che (parent/child board nathi). **Standard board-wise** che (panel ma ek var banavi ne ghana boards ma bani shake). **Medium** (Gujarati / Hindi / English) automatic, subject medium-wise che.
+Panel ma darek record **ek j var** bane che (master) ane pachhi combinations sathe **link** thay che:
+Board → Medium (board ma kaya medium) → Standard (Board + Medium ma kaya standard) → Subject (Board + Medium + Standard ma kaya subject) → Chapter (e subject combination na chapters).
+App ne fakt **linked + active** records j male che. Ek j subject (e.g. Maths) GSEB ane CBSE ma alag chapters rakhi shake.
+
+**Order:** `boards` → `mediums?board` → `standards?board&medium` → `subjects?board&medium&standard` → `chapters?subject`
 
 | API | Notes |
 |---|---|
 | `GET /boards` | `[{id,name,isDefault}]` — `isDefault=true` (GSEB / Gujarat) pehla thi select rakhvu |
+| `GET /mediums?board=ID` | board sathe linked mediums: `[{id,name,subjectCount}]` — `subjectCount` 0 hoy to medium grey karo |
 | `GET /standards?board=ID&medium=ID` | `board` na moklo to default board. `medium` moklo to fakt je standards ma e medium na subjects hoy |
-| `GET /mediums?board=ID` | `[{id,name,subjectCount}]` — `subjectCount` 0 hoy to medium grey karo |
-| `GET /subjects?standard=ID&medium=ID` | `[{id,name,medium,questionCount,availableMarks,marksOptions:[{marks,available}]}]` |
-| `GET /chapters?subject=ID` | `[{id,name,questionCount,availableMarks}]` |
+| `GET /subjects?board=ID&standard=ID&medium=ID` | `[{id,name,subjectMasterId,medium,standard,questionCount,availableMarks,marksOptions:[{marks,available}]}]` (`board` na moklo to default board) |
+| `GET /chapters?subject=ID` | `[{id,name,questionCount,availableMarks}]` — aa board/medium/standard na j chapters, ena order ma |
 
-- **Marks selection:** `marksOptions` e subject ni marks list che. `available:false` = aa marks no paper banavva mate questions purta nathi → app ma disable batavo.
-- Inactive board/standard/subject/chapter/question app ma aavta nathi.
+- **`subjects` ni `id` = subject combination id** (board + medium + standard + subject). Aa j id `chapters?subject`, `tests/start` (`subjectId`), subscription plans/orders/access ma vaparo. `subjectMasterId` fakt jankari mate (badha boards ma same "Maths").
+- **Marks selection:** `marksOptions` e subject combination ni marks list che. `available:false` = aa marks no paper banavva mate questions purta nathi → app ma disable batavo.
+- Inactive board/medium/standard/subject/chapter (master ke link) ane inactive question app ma aavta nathi.
 
 ## 5. Test (question paper) flow
 
@@ -235,7 +240,7 @@ Token joiye (`Authorization: Bearer <token>`).
 
 ## Flow (Razorpay checkout)
 ```
-GET  /subscription/plans?profileId&standard&medium&subject  -> subjects ni price + "aaje ketla paisa" (payable)
+GET  /subscription/plans?profileId&board&standard&medium&subject  -> subjects ni price + "aaje ketla paisa" (payable)
 POST /subscription/orders   {profileId, planId}            -> order banavo -> Razorpay checkout kholo
 POST /subscription/verify                                   -> checkout success pachhi verify -> subject active
 GET  /subscription?profileId                                -> child na active subjects
@@ -244,7 +249,7 @@ GET  /subscription/access?profileId&subjectId               -> aa child aa subje
 ```
 
 ### GET `/subscription/plans`
-Query (badha optional): `profileId` (purchased marks mate), `standard`, `medium`, `subject`.
+Query (badha optional): `profileId` (purchased marks mate), `board`, `standard`, `medium`, `subject` (subject combination id).
 ```json
 { "data": { "enforced": false,
   "plans": [ { "planId": "...", "subject": {"id":"...","name":"Maths"}, "standard": {"id":"...","name":"Std 10"},
