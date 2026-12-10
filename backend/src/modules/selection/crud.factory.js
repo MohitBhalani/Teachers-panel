@@ -9,10 +9,13 @@ const { escapeRx, cleanName, nameRx } = require('./selection.service');
  *  - link: { Model, field } - the mapping table; every list item gets `linkCount` (how many combinations use it)
  *  - inUse: [{ test: async (doc) => boolean, message }] - delete is blocked while any test is true
  *  - beforeSave(body, existing) / afterSave(doc, before) / beforeDelete(doc)
+ *  - linker: () => mapping controller. Create may then send `links: [{ ...parents }]` (+ link fields such as
+ *    marksOptions) to create the record and link it to many places in one step. Every place is checked first:
+ *    when one is not valid, nothing is created.
  */
 module.exports = function masterCrud({
   Model, label, sort = { name: 1 }, populate = '', filterFields = [], scopeField = null,
-  allowDuplicateFlag = false, link = null, inUse = [], refs = [], beforeSave, afterSave, beforeDelete,
+  allowDuplicateFlag = false, link = null, inUse = [], refs = [], beforeSave, afterSave, beforeDelete, linker = null, linkFields = [],
 }) {
   const find = async (id) => {
     const doc = await Model.findById(id);
@@ -82,19 +85,28 @@ module.exports = function masterCrud({
 
     create: asyncHandler(async (req, res) => {
       const body = { ...req.body, name: cleanName(req.body.name) };
+      const links = body.links || [];
+      const linkBody = Object.fromEntries(linkFields.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+      delete body.links;
+      linkFields.forEach((k) => delete body[k]);
       for (const r of refs) {
         if (!(await r.Model.exists({ _id: body[r.field] }))) throw new ApiError(400, `${r.label} not found`);
       }
       await assertUnique(body, null);
       if (beforeSave) await beforeSave(body, null);
       delete body.allowDuplicate;
+      // check every place before anything is saved
+      if (links.length) await linker().prepare(links, [new Model(body)], linkBody);
+      let doc;
       try {
-        const doc = await Model.create(body);
-        if (afterSave) await afterSave(doc, null);
-        return ok(res, doc, `${label} created`, 201);
+        doc = await Model.create(body);
       } catch (err) {
         return handleDup(err);
       }
+      if (afterSave) await afterSave(doc, null);
+      if (!links.length) return ok(res, doc, `${label} created`, 201);
+      const { created } = await linker().linkAll(links, [doc], linkBody);
+      return ok(res, { ...doc.toJSON(), linked: created.length }, `${label} created and linked to ${created.length} place(s)`, 201);
     }),
 
     update: asyncHandler(async (req, res) => {

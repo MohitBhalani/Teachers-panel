@@ -78,7 +78,7 @@ export default function Selection() {
   return (
     <div>
       <PageHead title="Selection" subtitle="Board → Medium → Standard → Subject → Chapter. Create each record once and link it wherever it is used.">
-        {canWrite && mode === 'all' && <button className="btn primary" onClick={() => setMasterModal({})}><Plus size={17} />New {cfg.label.toLowerCase()}</button>}
+        {canWrite && mode === 'all' && <button className="btn primary" onClick={() => (tab === 'board' ? setMasterModal({}) : setLinkModal(true))}><Plus size={17} />New {cfg.label.toLowerCase()}</button>}
       </PageHead>
 
       <div className="tabs">
@@ -101,7 +101,7 @@ export default function Selection() {
         : <LinkedList key={tab} tab={tab} sel={sel} setSel={setSel} canWrite={canWrite} reload={reload} bump={bump} onAdd={() => setLinkModal(true)} onEdit={setLinkEdit} toast={toast} confirm={confirm} />}
 
       {masterModal && <MasterModal tab={tab} row={masterModal.row} onClose={() => setMasterModal(null)} onSaved={bump} toast={toast} confirm={confirm} canWrite={canWrite} />}
-      {linkModal && <AddLinkModal tab={tab} sel={sel} onClose={() => setLinkModal(false)} onSaved={bump} toast={toast} />}
+      {linkModal && <AddModal tab={tab} sel={mode === 'linked' ? sel : null} onClose={() => setLinkModal(false)} onSaved={bump} toast={toast} />}
       {linkEdit && <LinkEditModal tab={tab} link={linkEdit} onClose={() => setLinkEdit(null)} onSaved={bump} toast={toast} />}
     </div>
   );
@@ -150,7 +150,7 @@ function LinkedList({ tab, sel, setSel, canWrite, reload, bump, onAdd, onEdit, t
         <CascadeSelect value={sel} onChange={setSel} levels={cfg.parents} reloadKey={reload} />
         {canWrite && !missing && (
           <div className="field" style={{ alignSelf: 'flex-end', flex: '0 0 auto', minWidth: 0 }}>
-            <button className="btn primary" onClick={onAdd}><Plus size={16} />Add / link {cfg.label.toLowerCase()}</button>
+            <button className="btn primary" onClick={onAdd}><Plus size={16} />Add {cfg.label.toLowerCase()}</button>
           </div>
         )}
       </div>
@@ -160,7 +160,7 @@ function LinkedList({ tab, sel, setSel, canWrite, reload, bump, onAdd, onEdit, t
         <Empty icon={Layers} title={`Select ${CFG[missing].label.toLowerCase()} first`} text={`${cfg.label}s are linked to a ${cfg.parents.map((p) => CFG[p].label).join(' + ')} combination.`} />
       ) : loading ? <Loading /> : !items.length ? (
         <Empty icon={Layers} title={`No ${cfg.label.toLowerCase()} linked here yet`} text={cfg.hint}>
-          {canWrite && <button className="btn primary" onClick={onAdd}><Plus size={16} />Add / link {cfg.label.toLowerCase()}</button>}
+          {canWrite && <button className="btn primary" onClick={onAdd}><Plus size={16} />Add {cfg.label.toLowerCase()}</button>}
         </Empty>
       ) : (
         <div className="table-wrap">
@@ -208,183 +208,303 @@ function LinkedList({ tab, sel, setSel, canWrite, reload, bump, onAdd, onEdit, t
 }
 
 // =====================================================================
-// Add / link: pick existing master records (search) or create new ones, then link them all at once
+// Places: every Board / Medium / Standard combination a record can be added to (tick many at once)
 // =====================================================================
-function AddLinkModal({ tab, sel, onClose, onSaved, toast }) {
+const placeFields = (tab) => (tab === 'chapter' ? ['subjectMapping'] : CFG[tab].parents);
+const placeKey = (tab, obj) => JSON.stringify(Object.fromEntries(placeFields(tab).map((p) => [p, String(obj[p]?._id || obj[p] || '')])));
+const keysToTargets = (keys) => keys.map((k) => JSON.parse(k));
+
+/** the place of the "Linked to a selection" filter (pre-ticked when adding from there) */
+function presetPlace(tab, sel) {
+  if (!sel) return null;
+  if (tab === 'chapter') return sel.subject ? placeKey(tab, { subjectMapping: sel.subject }) : null;
+  if (CFG[tab].parents.some((p) => !sel[p])) return null;
+  return placeKey(tab, sel);
+}
+
+/** loads the places of a tab: [{ key, board, medium, label, isActive }] */
+async function loadPlaces(tab, subjectMaster) {
+  const big = { limit: 500 };
+  if (tab === 'medium') {
+    const r = await api.get(`${BASE}/boards`, { params: big });
+    return r.data.data.items.map((b) => ({ key: placeKey(tab, { board: b._id }), board: b.name, label: b.name, isActive: b.isActive }));
+  }
+  if (tab === 'standard') {
+    const r = await api.get(`${BASE}/board-mediums`, { params: big });
+    return r.data.data.items.map((l) => ({ key: placeKey(tab, l), board: l.board.name, medium: l.medium.name, label: l.medium.name, isActive: l.isActive && l.medium.isActive }));
+  }
+  if (tab === 'subject') {
+    const r = await api.get(`${BASE}/standard-mappings`, { params: big });
+    return r.data.data.items.map((l) => ({ key: placeKey(tab, l), board: l.board.name, medium: l.medium.name, label: l.standard.name, isActive: l.isActive && l.standard.isActive }));
+  }
+  if (!subjectMaster) return [];
+  const r = await api.get(`${BASE}/subject-mappings`, { params: { ...big, subject: subjectMaster } });
+  return r.data.data.items.map((l) => ({ key: placeKey(tab, { subjectMapping: l._id }), board: l.board.name, medium: l.medium.name, label: l.standard.name, isActive: l.isActive }));
+}
+
+/** Tick the places: grouped by Board (· Medium), "all" per group, filter by board */
+function PlacePicker({ tab, subjectMaster, value, onChange, linkedKeys = [], reloadKey }) {
+  const [list, setList] = useState(null);
+  const [error, setError] = useState('');
+  const [board, setBoard] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    setList(null);
+    loadPlaces(tab, subjectMaster).then((l) => alive && setList(l)).catch((e) => alive && setError(errMsg(e)));
+    return () => { alive = false; };
+  }, [tab, subjectMaster, reloadKey]);
+
+  const boards = useMemo(() => [...new Set((list || []).map((p) => p.board))], [list]);
+  const shown = (list || []).filter((p) => !board || p.board === board);
+  const groups = useMemo(() => {
+    const m = new Map();
+    for (const p of shown) {
+      const g = tab === 'medium' ? 'Boards' : tab === 'standard' ? p.board : [p.board, p.medium].filter(Boolean).join(' · ');
+      if (!m.has(g)) m.set(g, []);
+      m.get(g).push(p);
+    }
+    return [...m.entries()];
+  }, [shown, tab]);
+
+  const isLinked = (k) => linkedKeys.includes(k);
+  const isOn = (k) => value.includes(k);
+  const toggle = (k) => onChange(isOn(k) ? value.filter((x) => x !== k) : [...value, k]);
+  const setMany = (ps, on) => {
+    const ks = ps.map((p) => p.key).filter((k) => !isLinked(k));
+    onChange(on ? [...new Set([...value, ...ks])] : value.filter((k) => !ks.includes(k)));
+  };
+
+  const parentText = tab === 'chapter' ? 'Board + Medium + Standard' : CFG[tab].parents.map((p) => CFG[p].label).join(' + ');
+  if (error) return <ErrorBox>{error}</ErrorBox>;
+  if (tab === 'chapter' && !subjectMaster) return <p className="muted">Select the subject first.</p>;
+  if (!list) return <Loading />;
+  if (!list.length) {
+    return (
+      <p className="muted">
+        {tab === 'chapter' ? 'This subject is not added to any Board + Medium + Standard yet. Add it in the Subject tab first.'
+          : `No ${parentText} yet. Create the ${CFG[CFG[tab].parents.at(-1)].label.toLowerCase()} first.`}
+      </p>
+    );
+  }
+
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+        {tab !== 'medium' && boards.length > 1 && (
+          <select className="select" style={{ maxWidth: 200 }} value={board} onChange={(e) => setBoard(e.target.value)}>
+            <option value="">All boards</option>
+            {boards.map((b) => <option key={b} value={b}>{b}</option>)}
+          </select>
+        )}
+        <button type="button" className="btn sm" onClick={() => setMany(shown, true)}><Check size={14} />Select all{board ? ` (${board})` : ''}</button>
+        <button type="button" className="btn sm" onClick={() => setMany(shown, false)}>Clear</button>
+        <span className="muted" style={{ marginLeft: 'auto' }}>{value.length} selected</span>
+      </div>
+      <div style={{ maxHeight: 260, overflowY: 'auto', display: 'grid', gap: 12 }}>
+        {groups.map(([g, ps]) => {
+          const free = ps.filter((p) => !isLinked(p.key));
+          const allOn = free.length > 0 && free.every((p) => isOn(p.key));
+          return (
+            <div key={g}>
+              {tab !== 'medium' && (
+                <label className="muted" style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, fontWeight: 600, marginBottom: 6, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={allOn} disabled={!free.length} onChange={() => setMany(ps, !allOn)} />{g}
+                </label>
+              )}
+              <div className="check-list">
+                {ps.map((p) => (
+                  <label key={p.key} className="check-item" style={isLinked(p.key) ? { opacity: 0.6, cursor: 'default' } : undefined} title={isLinked(p.key) ? 'Already added here' : ''}>
+                    <input type="checkbox" checked={isLinked(p.key) || isOn(p.key)} disabled={isLinked(p.key)} onChange={() => toggle(p.key)} />
+                    <span>{p.label}</span>
+                    {isLinked(p.key) && <span className="badge gray">added</span>}
+                    {!p.isActive && <span className="badge gray">inactive</span>}
+                  </label>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
+// Add: create a new record (or pick existing ones) and add it to many places in one step
+// =====================================================================
+function AddModal({ tab, sel, onClose, onSaved, toast }) {
   const cfg = CFG[tab];
-  const [subjectMaster, setSubjectMaster] = useState(null); // chapter tab: the master subject of the chosen combination
-  const [linked, setLinked] = useState([]); // ids already linked here
+  const preset = presetPlace(tab, sel);
+  const [mode, setMode] = useState('new'); // new | existing
+  const [form, setForm] = useState({ name: '', order: 0, marks: '' });
+  const [subject, setSubject] = useState(''); // chapter: master subject
+  const [subjects, setSubjects] = useState([]);
+  const [placeKeys, setPlaceKeys] = useState(preset ? [preset] : []);
   const [search, setSearch] = useState('');
   const [found, setFound] = useState([]);
   const [picked, setPicked] = useState([]); // [{ _id, name }]
-  const [newName, setNewName] = useState('');
-  const [dupOf, setDupOf] = useState(null); // chapter: same name exists -> ask
-  const [marks, setMarks] = useState('');
+  const [dupOf, setDupOf] = useState(null); // chapter with the same name exists -> ask
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // already linked + (chapters) the master subject
+  // chapter: the subjects list, and the subject of the pre-selected combination
   useEffect(() => {
-    (async () => {
-      try {
-        const r = await api.get(`${BASE}/${cfg.link}`, { params: { ...parentQuery(tab, sel), limit: 500 } });
-        setLinked(r.data.data.items.map((l) => l[itemField(tab)]._id));
-        if (tab === 'chapter') {
-          const s = await api.get(`${BASE}/options/subjects`, { params: { board: sel.board, medium: sel.medium, standard: sel.standard } });
-          const sm = s.data.data.items.find((x) => x._id === sel.subject);
-          if (sm) setSubjectMaster({ _id: sm.subject, name: sm.name });
-        }
-      } catch (e) { setError(errMsg(e)); }
-    })();
-  }, [tab, cfg.link, sel]);
+    if (tab !== 'chapter') return;
+    api.get(`${BASE}/subjects`, { params: { limit: 500 } }).then((r) => setSubjects(r.data.data.items)).catch(() => {});
+    if (sel?.subject) {
+      api.get(`${BASE}/options/subjects`, { params: { board: sel.board, medium: sel.medium, standard: sel.standard } })
+        .then((r) => { const sm = r.data.data.items.find((x) => x._id === sel.subject); if (sm) setSubject(sm.subject); })
+        .catch(() => {});
+    }
+  }, [tab, sel]);
 
-  const ready = tab !== 'chapter' || subjectMaster;
+  // existing records (search)
   useEffect(() => {
-    if (!ready) return undefined;
+    if (mode !== 'existing' || (tab === 'chapter' && !subject)) return undefined;
     let alive = true;
     const t = setTimeout(async () => {
       try {
-        const params = { search, limit: 100, ...(tab === 'chapter' ? { subject: subjectMaster._id } : {}) };
-        const r = await api.get(`${BASE}/${cfg.master}`, { params });
+        const r = await api.get(`${BASE}/${cfg.master}`, { params: { search, limit: 100, ...(tab === 'chapter' ? { subject } : {}) } });
         if (alive) setFound(r.data.data.items);
       } catch (e) { if (alive) setError(errMsg(e)); }
     }, 250);
     return () => { alive = false; clearTimeout(t); };
-  }, [search, ready, tab, cfg.master, subjectMaster]);
+  }, [mode, search, subject, tab, cfg.master]);
 
+  const changeSubject = (v) => { setSubject(v); setPlaceKeys([]); setPicked([]); setDupOf(null); };
   const isPicked = (id) => picked.some((p) => p._id === id);
   const togglePick = (it) => setPicked((p) => (isPicked(it._id) ? p.filter((x) => x._id !== it._id) : [...p, { _id: it._id, name: it.name }]));
+  const pickExisting = (items) => { setMode('existing'); setPicked(items.map((it) => ({ _id: it._id, name: it.name }))); setDupOf(null); };
 
-  const create = async (allowDuplicate = false) => {
-    const name = newName.trim();
-    if (!name) return;
-    setError('');
-    try {
-      const body = { name, ...(tab === 'chapter' ? { subject: subjectMaster._id, allowDuplicate } : {}) };
-      const r = await api.post(`${BASE}/${cfg.master}`, body);
-      const doc = r.data.data;
-      setPicked((p) => [...p, { _id: doc._id, name: doc.name }]);
-      setFound((f) => [doc, ...f]);
-      setNewName('');
-      setDupOf(null);
-      toast(`${cfg.label} "${doc.name}" created`);
-    } catch (e) {
-      const ex = e.response?.data?.existing;
-      if (e.response?.status === 409 && ex?.length) {
-        if (tab === 'chapter') { setDupOf(ex); return; }
-        // the record already exists -> just select it (no duplicate master)
-        const it = ex[0];
-        if (!isPicked(it._id) && !linked.includes(it._id)) setPicked((p) => [...p, { _id: it._id, name: it.name }]);
-        setNewName('');
-        toast(`"${it.name}" already exists - selected the existing record`);
-        return;
-      }
-      setError(errMsg(e));
-    }
+  const marksBody = () => {
+    if (!cfg.marks) return {};
+    const m = parseMarks(form.marks);
+    if (badMarks(m)) throw new Error('Marks must be positive whole numbers (e.g. 24, 50, 100)');
+    return m.length ? { marksOptions: m } : {};
   };
 
-  const save = async () => {
+  const save = async (allowDuplicate = false) => {
     setError('');
-    if (!picked.length) return setError(`Select or create at least one ${cfg.label.toLowerCase()}`);
-    const body = { ...parentQuery(tab, sel), [cfg.itemsKey]: picked.map((p) => p._id) };
-    if (cfg.marks) {
-      const m = parseMarks(marks);
-      if (badMarks(m)) return setError('Marks must be positive whole numbers (e.g. 24, 50, 100)');
-      body.marksOptions = m;
-    }
+    let extra;
+    try { extra = marksBody(); } catch (e) { return setError(e.message); }
+    const targets = keysToTargets(placeKeys);
     setBusy(true);
     try {
-      const r = await api.post(`${BASE}/${cfg.link}`, body);
-      toast(r.data.message);
+      if (mode === 'new') {
+        const body = { name: form.name.trim(), ...extra };
+        if (!body.name) throw new Error(`Enter the ${cfg.label.toLowerCase()} name`);
+        if (cfg.hasOrder) body.order = Number(form.order) || 0;
+        if (tab === 'chapter') { body.subject = subject; if (allowDuplicate) body.allowDuplicate = true; }
+        if (targets.length) body.links = targets;
+        const r = await api.post(`${BASE}/${cfg.master}`, body);
+        toast(r.data.message);
+      } else {
+        if (!picked.length) throw new Error(`Select at least one ${cfg.label.toLowerCase()}`);
+        if (!targets.length) throw new Error('Select at least one place to add it to');
+        const r = await api.post(`${BASE}/${cfg.link}`, { targets, [cfg.itemsKey]: picked.map((p) => p._id), ...extra });
+        toast(r.data.message);
+      }
       onSaved();
       onClose();
-    } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+    } catch (e) {
+      const ex = e.response?.data?.existing;
+      if (mode === 'new' && e.response?.status === 409 && ex?.length) {
+        if (tab === 'chapter') setDupOf(ex);
+        else {
+          pickExisting([ex[0]]);
+          setError(`"${ex[0].name}" already exists, so it was selected instead of creating it again. Press "Add" to add it to the selected places.`);
+        }
+      } else setError(e.response ? errMsg(e) : e.message);
+    } finally { setBusy(false); }
   };
 
-  const available = found.filter((f) => !linked.includes(f._id));
+  const where = tab === 'chapter' ? 'Board + Medium + Standard' : cfg.parents.map((p) => CFG[p].label).join(' + ');
+  const canSave = (tab !== 'chapter' || subject) && (mode === 'new' ? form.name.trim() : picked.length && placeKeys.length);
+  const n = placeKeys.length;
+
   return (
-    <Modal title={`Add / link ${cfg.label.toLowerCase()}s`} wide onClose={onClose}
+    <Modal title={`Add ${cfg.label.toLowerCase()}`} wide onClose={onClose}
       footer={<>
         <button type="button" className="btn" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn primary" disabled={busy || !picked.length} onClick={save}>{busy ? 'Saving...' : `Link ${picked.length || ''} ${cfg.label.toLowerCase()}${picked.length === 1 ? '' : 's'}`}</button>
+        <button type="button" className="btn primary" disabled={busy || !canSave} onClick={() => save()}>
+          {busy ? 'Saving...' : mode === 'new' ? (n ? `Create & add to ${n} place${n === 1 ? '' : 's'}` : 'Create') : `Add to ${n} place${n === 1 ? '' : 's'}`}
+        </button>
       </>}>
       <ErrorBox>{error}</ErrorBox>
-      <div className="alert info" style={{ marginBottom: 14 }}>
-        <span>Linking to <b><SelText sel={sel} tab={tab} /></b>. Existing records are reused - nothing is created twice.</span>
+
+      {tab === 'chapter' && (
+        <div className="field">
+          <label>Subject *</label>
+          <select className="select" value={subject} onChange={(e) => changeSubject(e.target.value)}>
+            <option value="">Select subject</option>
+            {subjects.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+          </select>
+        </div>
+      )}
+
+      <div className="seg" style={{ marginBottom: 12 }}>
+        <button type="button" className={mode === 'new' ? 'on' : ''} onClick={() => setMode('new')}><Plus size={14} style={{ verticalAlign: -2, marginRight: 6 }} />New {cfg.label.toLowerCase()}</button>
+        <button type="button" className={mode === 'existing' ? 'on' : ''} onClick={() => setMode('existing')}><Library size={14} style={{ verticalAlign: -2, marginRight: 6 }} />Use existing</button>
       </div>
 
-      <div className="section-label">1. Select existing {cfg.label.toLowerCase()}s</div>
-      <div className="input-icon" style={{ marginBottom: 10 }}>
-        <Search size={17} />
-        <input className="input" placeholder={`Search ${cfg.label.toLowerCase()}s${tab === 'chapter' && subjectMaster ? ` of ${subjectMaster.name}` : ''}`} value={search} onChange={(e) => setSearch(e.target.value)} />
-      </div>
-      <div className="check-list" style={{ maxHeight: 220, overflowY: 'auto', marginBottom: 16 }}>
-        {!ready ? <span className="muted">Loading...</span> : !available.length ? <span className="muted">{search ? 'No match - create it below.' : `Every ${cfg.label.toLowerCase()} is already linked here - create a new one below.`}</span>
-          : available.map((it) => (
-            <label key={it._id} className="check-item" title={it.linkCount ? `Linked in ${it.linkCount} place(s)` : 'Not linked anywhere yet'}>
-              <input type="checkbox" checked={isPicked(it._id)} onChange={() => togglePick(it)} />
-              <span>{it.name}</span>
-              {!it.isActive && <span className="badge gray">inactive</span>}
-              {it.linkCount > 0 && <span className="muted" style={{ fontSize: 12 }}>· {it.linkCount}</span>}
-            </label>
-          ))}
-      </div>
-
-      <div className="section-label">2. Or create a new one</div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-        <input className="input" maxLength={100} placeholder={`New ${cfg.label.toLowerCase()} name`} value={newName}
-          onChange={(e) => { setNewName(e.target.value); setDupOf(null); }}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } }} disabled={!ready} />
-        <button type="button" className="btn" onClick={() => create()} disabled={!newName.trim() || !ready}><Plus size={16} />Create</button>
-      </div>
-      {dupOf && (
-        <div className="alert info" style={{ display: 'block' }}>
-          <div style={{ marginBottom: 8 }}>A chapter named <b>{dupOf[0].name}</b> already exists for this subject. If the content is the same, select the existing one; if the content is different, create a separate record.</div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {dupOf.filter((d) => !linked.includes(d._id)).map((d) => (
-              <button key={d._id} type="button" className="btn" onClick={() => { if (!isPicked(d._id)) setPicked((p) => [...p, { _id: d._id, name: d.name }]); setDupOf(null); setNewName(''); }}><Check size={15} />Use existing</button>
-            ))}
-            <button type="button" className="btn primary" onClick={() => create(true)}>Create separate (different content)</button>
+      {mode === 'new' ? (
+        <div className={cfg.hasOrder ? 'grid-2' : ''}>
+          <div className="field">
+            <label>{cfg.label} name *</label>
+            <input className="input" autoFocus maxLength={100} value={form.name} placeholder={{ medium: 'e.g. English', standard: 'e.g. 10th', subject: 'e.g. Science', chapter: 'e.g. Light' }[tab]}
+              onChange={(e) => { setForm({ ...form, name: e.target.value }); setDupOf(null); }} />
+          </div>
+          {cfg.hasOrder && (
+            <div className="field">
+              <label>Order</label>
+              <input className="input" type="number" min="0" value={form.order} onChange={(e) => setForm({ ...form, order: e.target.value })} />
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="field">
+          <div className="input-icon" style={{ marginBottom: 10 }}>
+            <Search size={17} />
+            <input className="input" placeholder={`Search ${cfg.label.toLowerCase()}s`} value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          <div className="check-list" style={{ maxHeight: 180, overflowY: 'auto' }}>
+            {tab === 'chapter' && !subject ? <span className="muted">Select the subject first.</span>
+              : !found.length ? <span className="muted">No match.</span>
+                : found.map((it) => (
+                  <label key={it._id} className="check-item">
+                    <input type="checkbox" checked={isPicked(it._id)} onChange={() => togglePick(it)} />
+                    <span>{it.name}</span>
+                    {!it.isActive && <span className="badge gray">inactive</span>}
+                  </label>
+                ))}
           </div>
         </div>
       )}
 
-      {cfg.marks && (
-        <div className="field" style={{ marginTop: 10 }}>
-          <label>Marks options (for this combination)</label>
-          <input className="input" placeholder="24, 50, 100" value={marks} onChange={(e) => setMarks(e.target.value)} />
-          <span className="hint">Separate with commas. Students can choose a paper of any of these total marks.</span>
+      {dupOf && (
+        <div className="alert info" style={{ display: 'block' }}>
+          <div style={{ marginBottom: 8 }}>A chapter named <b>{dupOf[0].name}</b> already exists for this subject. Same content? Use the existing one. Different content? Create a separate chapter.</div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn" onClick={() => pickExisting([dupOf[0]])}><Check size={15} />Use existing</button>
+            <button type="button" className="btn primary" onClick={() => save(true)}>Create separate (different content)</button>
+          </div>
         </div>
       )}
 
-      <div className="section-label" style={{ marginTop: 14 }}>Selected ({picked.length})</div>
-      <div className="chips">
-        {picked.length ? picked.map((p) => (
-          <span key={p._id} className="badge purple" style={{ cursor: 'pointer' }} title="Click to remove" onClick={() => togglePick(p)}>{p.name} ×</span>
-        )) : <span className="muted">Nothing selected yet</span>}
-      </div>
+      <div className="section-label" style={{ marginTop: 6 }}><Link2 size={14} />Add to which {where}? (select one or more)</div>
+      <PlacePicker tab={tab} subjectMaster={subject} value={placeKeys} onChange={setPlaceKeys} />
+
+      {cfg.marks && (
+        <div className="field" style={{ marginTop: 12 }}>
+          <label>Marks options (for the selected places)</label>
+          <input className="input" placeholder="24, 50, 100" value={form.marks} onChange={(e) => setForm({ ...form, marks: e.target.value })} />
+          <span className="hint">Separate with commas. Can be changed later per place.</span>
+        </div>
+      )}
+      {mode === 'new' && !n && <p className="hint" style={{ marginTop: 10 }}>No place selected - the {cfg.label.toLowerCase()} is created but not shown in the app until it is added somewhere.</p>}
     </Modal>
   );
-}
-
-/** Names of the chosen parent combination (loaded once for the modal header) */
-function SelText({ sel, tab }) {
-  const [text, setText] = useState('');
-  useEffect(() => {
-    (async () => {
-      const parts = [];
-      const get = async (level, params, id) => {
-        const r = await api.get(`${BASE}/options/${level}`, { params });
-        return r.data.data.items.find((x) => x._id === id)?.name;
-      };
-      parts.push(await get('boards', {}, sel.board));
-      if (tab !== 'medium') parts.push(await get('mediums', { board: sel.board }, sel.medium));
-      if (tab === 'subject' || tab === 'chapter') parts.push(await get('standards', { board: sel.board, medium: sel.medium }, sel.standard));
-      if (tab === 'chapter') parts.push(await get('subjects', { board: sel.board, medium: sel.medium, standard: sel.standard }, sel.subject));
-      setText(parts.filter(Boolean).join(' · '));
-    })().catch(() => {});
-  }, [sel, tab]);
-  return text || '...';
 }
 
 // =====================================================================
@@ -682,24 +802,21 @@ function MasterModal({ tab, row, onClose, onSaved, toast, confirm, canWrite }) {
       </form>
 
       {isEdit && tab !== 'board' && <LinksSection tab={tab} row={row} toast={toast} confirm={confirm} canWrite={canWrite} onChanged={onSaved} />}
-      {!isEdit && tab !== 'board' && <p className="hint" style={{ marginTop: 10 }}>After saving, open the record again (or use "Linked to a selection") to link it to {cfg.parents.map((p) => CFG[p].label).join(' + ')}.</p>}
     </Modal>
   );
 }
 
-/** Where a master record is linked + "link to another combination" (Board / Medium / Standard selection) */
+/** Where a master record is linked + add it to more places (tick many) */
 function LinksSection({ tab, row, toast, confirm, canWrite, onChanged }) {
   const cfg = CFG[tab];
   const [links, setLinks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [sel, setSel] = useState(EMPTY_SEL);
+  const [keys, setKeys] = useState([]);
   const [marks, setMarks] = useState('');
   const [busy, setBusy] = useState(false);
   const [n, setN] = useState(0);
-  // chapter: the combination is chosen by Board + Medium + Standard (the subject is the chapter's own subject)
-  const levels = tab === 'chapter' ? ['board', 'medium', 'standard'] : cfg.parents;
-  const ready = levels.every((l) => sel[l]);
+  const subjectMaster = tab === 'chapter' ? String(row.subject?._id || row.subject || '') : null;
 
   useEffect(() => {
     let alive = true;
@@ -710,27 +827,21 @@ function LinksSection({ tab, row, toast, confirm, canWrite, onChanged }) {
     return () => { alive = false; };
   }, [cfg.link, tab, row._id, n]);
   const refresh = () => { setN((x) => x + 1); onChanged(); };
+  const linkedKeys = links.map((l) => (tab === 'chapter' ? placeKey(tab, { subjectMapping: l.subjectMapping?._id }) : placeKey(tab, l)));
 
   const add = async () => {
     setError('');
-    const body = { [cfg.itemsKey]: [row._id] };
+    const body = { targets: keysToTargets(keys), [cfg.itemsKey]: [row._id] };
+    if (cfg.marks) {
+      const m = parseMarks(marks);
+      if (badMarks(m)) return setError('Marks must be positive whole numbers (e.g. 24, 50, 100)');
+      body.marksOptions = m;
+    }
+    setBusy(true);
     try {
-      if (tab === 'chapter') {
-        const r = await api.get(`${BASE}/subject-mappings`, { params: { board: sel.board, medium: sel.medium, standard: sel.standard, subject: row.subject?._id || row.subject } });
-        const sm = r.data.data.items[0];
-        if (!sm) return setError(`"${row.subject?.name}" is not linked to this Board + Medium + Standard yet. Link the subject first (Subject tab).`);
-        body.subjectMapping = sm._id;
-      } else {
-        levels.forEach((l) => { body[l] = sel[l]; });
-      }
-      if (cfg.marks) {
-        const m = parseMarks(marks);
-        if (badMarks(m)) return setError('Marks must be positive whole numbers (e.g. 24, 50, 100)');
-        body.marksOptions = m;
-      }
-      setBusy(true);
-      await api.post(`${BASE}/${cfg.link}`, body);
-      toast('Linked');
+      const r = await api.post(`${BASE}/${cfg.link}`, body);
+      toast(r.data.message);
+      setKeys([]);
       setMarks('');
       refresh();
     } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
@@ -745,13 +856,11 @@ function LinksSection({ tab, row, toast, confirm, canWrite, onChanged }) {
     try { await api.delete(`${BASE}/${cfg.link}/${l._id}`); toast('Link removed'); refresh(); } catch (e) { toast(errMsg(e), 'error'); }
   };
 
-  const linkLabel = useMemo(() => levels.map((l) => CFG[l].label).join(' + '), [levels]);
-
   return (
     <div style={{ marginTop: 18, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-      <div className="section-label"><Link2 size={14} />Linked to ({links.length})</div>
+      <div className="section-label"><Link2 size={14} />Added to ({links.length})</div>
       <ErrorBox>{error}</ErrorBox>
-      {loading ? <Loading /> : !links.length ? <p className="muted" style={{ marginBottom: 12 }}>Not linked anywhere yet - it is not shown in the app.</p> : (
+      {loading ? <Loading /> : !links.length ? <p className="muted" style={{ marginBottom: 12 }}>Not added anywhere yet - it is not shown in the app.</p> : (
         <div className="table-wrap" style={{ marginBottom: 12 }}>
           <table className="table">
             <tbody>
@@ -775,19 +884,17 @@ function LinksSection({ tab, row, toast, confirm, canWrite, onChanged }) {
         </div>
       )}
 
-      {canWrite && (
+      {canWrite && !loading && (
         <>
-          <div className="section-label"><Plus size={14} />Link to {linkLabel}</div>
-          <div className="grid-3">
-            <CascadeSelect value={sel} onChange={setSel} levels={levels} />
-          </div>
+          <div className="section-label"><Plus size={14} />Add to more places</div>
+          <PlacePicker tab={tab} subjectMaster={subjectMaster} value={keys} onChange={setKeys} linkedKeys={linkedKeys} reloadKey={n} />
           {cfg.marks && (
-            <div className="field">
+            <div className="field" style={{ marginTop: 10 }}>
               <label>Marks options</label>
               <input className="input" placeholder="24, 50, 100" value={marks} onChange={(e) => setMarks(e.target.value)} />
             </div>
           )}
-          <button type="button" className="btn" disabled={!ready || busy} onClick={add}><Link2 size={16} />{busy ? 'Linking...' : 'Link'}</button>
+          <button type="button" className="btn" style={{ marginTop: 10 }} disabled={!keys.length || busy} onClick={add}><Link2 size={16} />{busy ? 'Adding...' : `Add to ${keys.length || ''} place${keys.length === 1 ? '' : 's'}`}</button>
         </>
       )}
     </div>

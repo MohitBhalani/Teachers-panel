@@ -249,6 +249,34 @@ const names = (items) => items.map((x) => x.name).join();
   r = await S('PUT', `/chapters/${g1}`, { subject: sci });
   check('linked chapter: subject change blocked (409)', r.s === 409, J(r));
 
+  // ================= create once, add to many places =================
+  const MH = (await S('POST', '/mediums', { name: 'Multi Hindi', links: [{ board: gseb }, { board: cbse }] })).j.data;
+  check('medium created and added to 2 boards in one step', MH.linked === 2 && (await col('boardmediums').countDocuments({ medium: oid(MH._id) })) === 2, J(MH));
+  await S('POST', '/board-mediums', { board: gseb, mediums: [ENG] }).catch(() => {});
+  r = await S('POST', '/standards', { name: 'Multi 11th', links: [{ board: gseb, medium: GUJ }, { board: gseb, medium: MH._id }, { board: cbse, medium: MH._id }] });
+  const std11 = r.j.data._id;
+  check('standard created and added to 3 Board + Medium places', r.s === 201 && r.j.data.linked === 3 && (await col('standardmappings').countDocuments({ standard: oid(std11) })) === 3, J(r));
+  const emptyBoard = (await S('POST', '/boards', { name: 'Multi Empty Board' })).j.data._id;
+  const nStd = await col('standards').countDocuments();
+  r = await S('POST', '/standards', { name: 'Multi 12th', links: [{ board: gseb, medium: GUJ }, { board: emptyBoard, medium: GUJ }] });
+  check('one invalid place (medium not on that board) -> 400, nothing created', r.s === 400 && (await col('standards').countDocuments()) === nStd, J(r));
+  r = await S('POST', '/standards', { name: 'multi 11TH', links: [{ board: gseb, medium: GUJ }] });
+  check('same name again -> 409 duplicate (pick the existing one)', r.s === 409 && r.j.duplicate === true && r.j.existing[0]._id === std11, J(r));
+  r = await S('POST', '/standard-mappings', { targets: [{ board: gseb, medium: GUJ }, { board: gseb, medium: ENG }], standards: [std11] });
+  check('existing standard added to more places (already added one skipped)', r.s === 201 && r.j.data.created.length === 1 && r.j.data.skipped.length === 1, J(r));
+  r = await S('POST', '/subjects', { name: 'Multi Sci', marksOptions: [25, 50], links: [{ board: gseb, medium: GUJ, standard: std11 }, { board: gseb, medium: MH._id, standard: std11 }] });
+  const multiSub = r.j.data._id;
+  const msms = await col('subjectmappings').find({ subject: oid(multiSub) }).toArray();
+  check('subject created in 2 Board + Medium + Standard places with marks', r.s === 201 && msms.length === 2 && msms.every((x) => x.marksOptions.length === 2 && x.name === 'Multi Sci'), J(r));
+  r = await S('POST', '/chapters', { name: 'Multi Ch 1', subject: multiSub, links: msms.map((x) => ({ subjectMapping: String(x._id) })) });
+  check('chapter created and added to both subject combinations', r.s === 201 && r.j.data.linked === 2, J(r));
+  r = await S('POST', '/chapters', { name: 'Multi Ch 2', subject: multiSub, links: [{ subjectMapping: gMaths }] });
+  check('chapter cannot be added to another subject\'s combination (400)', r.s === 400 && !(await col('chapters').findOne({ name: 'Multi Ch 2' })), J(r));
+  r = await S('POST', '/chapters', { name: 'multi ch 1', subject: multiSub, allowDuplicate: true, links: [{ subjectMapping: String(msms[0]._id) }] });
+  check('separate same-name chapter in a combination that already has it -> 409', r.s === 409, J(r));
+  r = await S('POST', '/standard-mappings', { board: gseb, targets: [{ board: gseb, medium: GUJ }], standards: [std11] });
+  check('one place and targets together -> 400', r.s === 400, J(r));
+
   // ================= upgrade of old data =================
   const { ensureDefaults } = require(path.join(ROOT, 'src/modules/selection/defaults'));
   const now = new Date();

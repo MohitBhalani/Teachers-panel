@@ -370,6 +370,7 @@ button.img-drop { width: 100%; font: inherit; }
 .q-img-ico { vertical-align: -2px; margin-right: 6px; color: var(--primary); flex: none; }
 
 /* ========== Checkbox lists (multi-select) ========== */
+.btn.sm { padding: 5px 10px; font-size: 13px; min-height: 0; }
 .check-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .check-item { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); cursor: pointer; font-weight: 500; margin: 0; }
 .check-item:has(input:checked) { border-color: var(--primary); background: var(--primary-50); color: var(--primary-600); }

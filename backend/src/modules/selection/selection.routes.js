@@ -71,6 +71,7 @@ const mediumCtrl = masterCrud({
   label: 'Medium',
   sort: { order: 1, name: 1 },
   link: { Model: BoardMedium, field: 'medium' },
+  linker: () => boardMediumCtrl,
   inUse: [{ test: (d) => BoardMedium.exists({ medium: d._id }), message: 'This medium is linked to boards. Remove those links first (or deactivate it)' }],
 });
 
@@ -79,6 +80,7 @@ const standardCtrl = masterCrud({
   label: 'Standard',
   sort: { order: 1, name: 1 },
   link: { Model: StandardMapping, field: 'standard' },
+  linker: () => standardMappingCtrl,
   inUse: [{ test: (d) => StandardMapping.exists({ standard: d._id }), message: 'This standard is linked to Board + Medium combinations. Remove those links first (or deactivate it)' }],
 });
 
@@ -86,6 +88,8 @@ const subjectCtrl = masterCrud({
   Model: Subject,
   label: 'Subject',
   link: { Model: SubjectMapping, field: 'subject' },
+  linker: () => subjectMappingCtrl,
+  linkFields: ['marksOptions'],
   inUse: [
     { test: (d) => SubjectMapping.exists({ subject: d._id }), message: 'This subject is linked to Board + Medium + Standard combinations. Remove those links first (or deactivate it)' },
     { test: (d) => Chapter.exists({ subject: d._id }), message: 'This subject has chapters. Delete them first (or deactivate the subject)' },
@@ -107,6 +111,7 @@ const chapterCtrl = masterCrud({
   allowDuplicateFlag: true,
   refs: [{ field: 'subject', Model: Subject, label: 'Subject' }],
   link: { Model: ChapterMapping, field: 'chapter' },
+  linker: () => chapterMappingCtrl,
   // A chapter created under the wrong subject can be moved to another subject while it is not linked anywhere
   beforeSave: async (body, existing) => {
     if (!existing || !body.subject || String(body.subject) === String(existing.subject)) return;
@@ -125,6 +130,10 @@ const chapterCtrl = masterCrud({
   ],
 });
 
+// places to link to: one object per place, e.g. [{ board, medium }, ...]
+const place = (fields) => Joi.object(Object.fromEntries(fields.map((k) => [k, objectId.required()])));
+const places = (fields) => Joi.array().items(place(fields)).min(1).max(300);
+
 const masterDefs = [
   {
     path: 'boards', ctrl: boardCtrl,
@@ -133,22 +142,22 @@ const masterDefs = [
   },
   {
     path: 'mediums', ctrl: mediumCtrl,
-    create: Joi.object({ name: name.required(), order: Joi.number().integer().min(0), isActive: Joi.boolean() }),
+    create: Joi.object({ name: name.required(), order: Joi.number().integer().min(0), isActive: Joi.boolean(), links: places(['board']) }),
     update: Joi.object({ name, order: Joi.number().integer().min(0), isActive: Joi.boolean() }).min(1),
   },
   {
     path: 'standards', ctrl: standardCtrl,
-    create: Joi.object({ name: name.required(), order: Joi.number().integer().min(0), isActive: Joi.boolean() }),
+    create: Joi.object({ name: name.required(), order: Joi.number().integer().min(0), isActive: Joi.boolean(), links: places(['board', 'medium']) }),
     update: Joi.object({ name, order: Joi.number().integer().min(0), isActive: Joi.boolean() }).min(1),
   },
   {
     path: 'subjects', ctrl: subjectCtrl,
-    create: Joi.object({ name: name.required(), isActive: Joi.boolean() }),
+    create: Joi.object({ name: name.required(), isActive: Joi.boolean(), links: places(['board', 'medium', 'standard']), marksOptions: marks }),
     update: Joi.object({ name, isActive: Joi.boolean() }).min(1),
   },
   {
     path: 'chapters', ctrl: chapterCtrl, listExtra: { subject: objectId },
-    create: Joi.object({ name: name.required(), subject: objectId.required(), isActive: Joi.boolean(), allowDuplicate: Joi.boolean() }),
+    create: Joi.object({ name: name.required(), subject: objectId.required(), isActive: Joi.boolean(), allowDuplicate: Joi.boolean(), links: places(['subjectMapping']) }),
     update: Joi.object({ name, subject: objectId, isActive: Joi.boolean(), allowDuplicate: Joi.boolean() }).min(1), // subject: only while the chapter is not linked
   },
 ];
@@ -170,7 +179,47 @@ const parentModels = { board: Board, medium: Medium, standard: Standard, subject
  *   move(doc, target)       : moves the link to another parent combination (fixes a wrong selection); throws when not allowed
  */
 function mappingCtrl({ Model, label, parents, item, ItemModel, populate, sortItems, requireParentLink, checkItems, extra, inUse = [], move, moveGuard }) {
+  const placeName = async (t) => {
+    const names = [];
+    for (const p of parents) names.push((await parentModels[p].findById(t[p]).select('name'))?.name);
+    return names.filter(Boolean).join(' · ');
+  };
+  // check every place before anything is saved (strict order, same-subject chapters, ...)
+  const prepare = async (targets, items, body) => {
+    for (const t of targets) {
+      for (const p of parents) {
+        if (!(await parentModels[p].exists({ _id: t[p] }))) throw new ApiError(400, `${linkLabel[p]} not found`);
+      }
+      try {
+        if (requireParentLink) await requireParentLink(t);
+        if (checkItems) await checkItems(items, { ...body, ...t });
+      } catch (err) {
+        if (targets.length > 1 && err instanceof ApiError) err.message = `${await placeName(t)}: ${err.message}`;
+        throw err;
+      }
+    }
+  };
+  const linkAll = async (targets, ordered, body) => {
+    const created = [];
+    const skipped = [];
+    for (const t of targets) {
+      const parentFilter = Object.fromEntries(parents.map((p) => [p, t[p]]));
+      for (let i = 0; i < ordered.length; i++) {
+        const it = ordered[i];
+        if (await Model.exists({ ...parentFilter, [item]: it._id })) { skipped.push({ id: it._id, name: it.name, place: parentFilter, reason: 'already linked' }); continue; }
+        try {
+          created.push(await Model.create({ ...parentFilter, [item]: it._id, isActive: body.isActive ?? true, ...(extra ? await extra({ ...body, ...parentFilter }, it, i) : {}) }));
+        } catch (err) {
+          if (err.code !== 11000) throw err;
+          skipped.push({ id: it._id, name: it.name, place: parentFilter, reason: 'already linked' });
+        }
+      }
+    }
+    return { created, skipped };
+  };
   return {
+    prepare,
+    linkAll,
     move: asyncHandler(async (req, res) => {
       const doc = await Model.findById(req.params.id);
       if (!doc) throw new ApiError(404, `${label} not found`);
@@ -204,33 +253,18 @@ function mappingCtrl({ Model, label, parents, item, ItemModel, populate, sortIte
       return ok(res, { items: docs.slice((page - 1) * limit, page * limit), total, page, limit });
     }),
 
+    // one place (board / medium / ... in the body) or many places (targets: [{ ...parents }])
     create: asyncHandler(async (req, res) => {
       const body = req.body;
-      for (const p of parents) {
-        if (!(await parentModels[p].exists({ _id: body[p] }))) throw new ApiError(400, `${linkLabel[p]} not found`);
-      }
-      if (requireParentLink) await requireParentLink(body);
+      const targets = body.targets?.length ? body.targets : [Object.fromEntries(parents.map((p) => [p, body[p]]))];
       const found = await ItemModel.find({ _id: { $in: body.items } });
       if (found.length !== body.items.length) throw new ApiError(400, `One or more ${linkLabel[item].toLowerCase()}s were not found`);
-      if (checkItems) await checkItems(found, body);
-
-      const created = [];
-      const skipped = [];
-      const parentFilter = Object.fromEntries(parents.map((p) => [p, body[p]]));
+      await prepare(targets, found, body);
       // keep the order the admin selected
       const ordered = body.items.map((id) => found.find((f) => String(f._id) === String(id)));
-      for (let i = 0; i < ordered.length; i++) {
-        const it = ordered[i];
-        if (await Model.exists({ ...parentFilter, [item]: it._id })) { skipped.push({ id: it._id, name: it.name, reason: 'already linked' }); continue; }
-        try {
-          created.push(await Model.create({ ...parentFilter, [item]: it._id, isActive: body.isActive ?? true, ...(extra ? await extra(body, it, i) : {}) }));
-        } catch (err) {
-          if (err.code !== 11000) throw err;
-          skipped.push({ id: it._id, name: it.name, reason: 'already linked' });
-        }
-      }
+      const { created, skipped } = await linkAll(targets, ordered, body);
       if (!created.length) throw new ApiError(409, `Already linked: ${skipped.map((s) => s.name).join(', ')}`, { skipped });
-      return ok(res, { created, skipped }, `${created.length} ${linkLabel[item].toLowerCase()}(s) linked${skipped.length ? `, ${skipped.length} already linked` : ''}`, 201);
+      return ok(res, { created, skipped }, `${created.length} link(s) created${skipped.length ? `, ${skipped.length} already linked` : ''}`, 201);
     }),
 
     update: asyncHandler(async (req, res) => {
@@ -380,29 +414,34 @@ const chapterMappingCtrl = mappingCtrl({
 });
 
 const linkUpdate = Joi.object({ isActive: Joi.boolean() }).min(1);
+// the parent fields of one place, or `targets` with many places
+const placeOrTargets = (fields) => ({
+  ...Object.fromEntries(fields.map((k) => [k, objectId.when('targets', { is: Joi.exist(), then: Joi.forbidden(), otherwise: Joi.required() })])),
+  targets: places(fields),
+});
 const mappingDefs = [
   {
     path: 'board-mediums', ctrl: boardMediumCtrl,
     list: { board: objectId, medium: objectId },
-    create: Joi.object({ board: objectId.required(), items: ids(50).required(), isActive: Joi.boolean() }).rename('mediums', 'items'),
+    create: Joi.object({ ...placeOrTargets(['board']), items: ids(50).required(), isActive: Joi.boolean() }).rename('mediums', 'items'),
     update: linkUpdate,
   },
   {
     path: 'standard-mappings', ctrl: standardMappingCtrl,
     list: { board: objectId, medium: objectId, standard: objectId },
-    create: Joi.object({ board: objectId.required(), medium: objectId.required(), items: ids().required(), isActive: Joi.boolean() }).rename('standards', 'items'),
+    create: Joi.object({ ...placeOrTargets(['board', 'medium']), items: ids().required(), isActive: Joi.boolean() }).rename('standards', 'items'),
     update: linkUpdate,
   },
   {
     path: 'subject-mappings', ctrl: subjectMappingCtrl,
     list: { board: objectId, medium: objectId, standard: objectId, subject: objectId },
-    create: Joi.object({ board: objectId.required(), medium: objectId.required(), standard: objectId.required(), items: ids().required(), marksOptions: marks, isActive: Joi.boolean() }).rename('subjects', 'items'),
+    create: Joi.object({ ...placeOrTargets(['board', 'medium', 'standard']), items: ids().required(), marksOptions: marks, isActive: Joi.boolean() }).rename('subjects', 'items'),
     update: Joi.object({ marksOptions: marks, isActive: Joi.boolean() }).min(1),
   },
   {
     path: 'chapter-mappings', ctrl: chapterMappingCtrl,
     list: { subjectMapping: objectId, chapter: objectId },
-    create: Joi.object({ subjectMapping: objectId.required(), items: ids(300).required(), order: Joi.number().integer().min(0), isActive: Joi.boolean() }).rename('chapters', 'items'),
+    create: Joi.object({ ...placeOrTargets(['subjectMapping']), items: ids(300).required(), order: Joi.number().integer().min(0), isActive: Joi.boolean() }).rename('chapters', 'items'),
     update: Joi.object({ order: Joi.number().integer().min(0), isActive: Joi.boolean() }).min(1),
   },
 ];
